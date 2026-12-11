@@ -22,6 +22,7 @@ export const DEFAULT_CONFIGURACAO: ConfiguracaoOtimizacao = {
   omitirEstagio: false,
   codigosOmitidosManualmente: [],
   considerarEmCursoComoAprovadas: true,
+  mostrarMencoes: false,
   objetivo: "MINIMIZAR_SEMESTRES",
   minCreditosPorSemestre: 12,
   maxCreditosPorSemestre: 24,
@@ -618,12 +619,22 @@ export const usePlanStore = create<PlanStore>()(
                 const alvo = existente.disciplinas.find(
                   (d) =>
                     d.codigo.toUpperCase() === nova.codigo.toUpperCase() &&
-                    (d.mencao === nova.mencao || nova.mencao === "MATR")
+                    (d.mencao === nova.mencao ||
+                      nova.mencao === "MATR" ||
+                      d.mencao === "MATR" ||
+                      d.mencao === "PLANEJADA" ||
+                      d.mencao === "APR")
                 );
                 if (alvo) {
                   alvo.horarioSigaa = nova.horarioSigaa ?? alvo.horarioSigaa;
                   alvo.turma = nova.turma ?? alvo.turma;
-                  alvo.mencao = nova.mencao;
+                  const ehStatusProvisorio =
+                    alvo.mencao === "MATR" ||
+                    alvo.mencao === "PLANEJADA" ||
+                    alvo.mencao === "APR";
+                  if (nova.mencao !== "MATR" || ehStatusProvisorio) {
+                    alvo.mencao = nova.mencao;
+                  }
                   if (nova.creditos > 0) {
                     alvo.creditos = nova.creditos;
                   }

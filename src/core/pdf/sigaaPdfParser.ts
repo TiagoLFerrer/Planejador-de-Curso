@@ -95,7 +95,17 @@ export function normalizarMencaoSigaa(tokens: string[]): MencaoUnB | null {
     const up = stripAccentsUpper(tokens[i]).replace(/[.,;:()]/g, "");
     if (!up || up === "-" || up === "--" || up === "---") continue;
 
-    if (up === "TRANC" || up === "TRANCADO" || up === "TRANCADA" || up === "TR") {
+    if (
+      up === "TRANC" ||
+      up === "TRANCADO" ||
+      up === "TRANCADA" ||
+      up === "TR" ||
+      up === "TJ" ||
+      up === "TM" ||
+      up === "TP" ||
+      up === "DESIST" ||
+      up === "DESISTENCIA"
+    ) {
       situacaoEncontrada = "TR";
       break;
     }
@@ -110,7 +120,7 @@ export function normalizarMencaoSigaa(tokens: string[]): MencaoUnB | null {
     if (up === "REP" || up === "REPF" || up === "REPMF" || up === "REPROVADO" || up === "REPROVADA" || up === "REPR") {
       situacaoEncontrada = situacaoEncontrada ?? "MI";
     }
-    if (up === "APR" || up === "APROVADO" || up === "APROVADA") {
+    if (up === "APR" || up === "APRN" || up === "APROVADO" || up === "APROVADA") {
       situacaoEncontrada = situacaoEncontrada ?? "APR";
     }
     if (up === "CUMP" || up === "CUMPRIU" || up === "CUMPRIDA") {
@@ -588,7 +598,16 @@ export function parsePaginasSigaa(
         (t) => t.x >= xLimiteColunasDireita
       );
       const textoDireita = tokensDireita.map((t) => t.text).join(" ");
-      const mencao = normalizarMencaoSigaa(tokensDireita.map((t) => t.text));
+      let mencao = normalizarMencaoSigaa(tokensDireita.map((t) => t.text));
+      if (!mencao || mencao === "APR" || mencao === "MI") {
+        const tokensDireitaBanda = tokensLinha
+          .filter((t) => t.x >= xLimiteColunasDireita)
+          .sort((a, b) => a.x - b.x);
+        const mencaoBanda = normalizarMencaoSigaa(tokensDireitaBanda.map((t) => t.text));
+        if (mencaoBanda) {
+          mencao = mencaoBanda;
+        }
+      }
       if (!mencao) continue;
 
       // Carga horária (primeiro múltiplo de 15 válido na direita, ou da matriz)

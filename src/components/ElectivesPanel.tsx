@@ -9,6 +9,7 @@ import {
 } from "../core/curriculum/statusHelpers";
 import { carregarCatalogoOptativas } from "../services/catalogService";
 import { usePlanStore } from "../store/usePlanStore";
+import { SectionHelpButton } from "./HelpModal";
 import type {
   CatalogoCursos,
   CatalogoOptativas,
@@ -213,6 +214,21 @@ export function ElectivesPanel({
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Compass className="h-5 w-5 text-purple-400" />
+          <div>
+            <h2 className="text-base font-semibold text-slate-100">
+              Módulo Livre (Disciplinas de Outros Cursos)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Explore disciplinas ofertadas fora da sua matriz para completar os créditos livres.
+            </p>
+          </div>
+        </div>
+        <SectionHelpButton secao="MODULO_LIVRE" />
+      </div>
+
       <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200/90">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <p>

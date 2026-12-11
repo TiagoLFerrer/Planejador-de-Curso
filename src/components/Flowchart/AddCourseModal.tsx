@@ -6,13 +6,16 @@ import {
   ofertaCompativelComSemestre,
 } from "../../core/curriculum/seasonalOfferings";
 import {
+  OPCOES_MENCAO_COMPLETAS,
   OPCOES_SITUACAO_SIMPLES,
   situacaoParaMencao,
   type SituacaoSimples,
 } from "../../core/curriculum/statusHelpers";
+import { usePlanStore } from "../../store/usePlanStore";
 import type {
   DisciplinaNoSemestre,
   MatrizCurricular,
+  MencaoUnB,
   SemestreUsuario,
 } from "../../types/curriculum";
 
@@ -31,6 +34,9 @@ export function AddCourseModal({
   onAdd,
   onClose,
 }: AddCourseModalProps) {
+  const mostrarMencoes = Boolean(
+    usePlanStore((s) => s.configuracao.mostrarMencoes)
+  );
   const [modo, setModo] = useState<"CATALOGO" | "AVULSA">("CATALOGO");
   const [busca, setBusca] = useState("");
   const [apenasObrigatorias, setApenasObrigatorias] = useState(true);
@@ -39,6 +45,13 @@ export function AddCourseModal({
       ? "APROVADA"
       : semestre.status === "EM_CURSO"
         ? "EM_CURSO"
+        : "PLANEJADA"
+  );
+  const [mencaoManual, setMencaoManual] = useState<MencaoUnB>(
+    semestre.status === "CONCLUIDO"
+      ? "MM"
+      : semestre.status === "EM_CURSO"
+        ? "MATR"
         : "PLANEJADA"
   );
   const [horarioSigaa, setHorarioSigaa] = useState("");
@@ -77,7 +90,7 @@ export function AddCourseModal({
     onAdd({
       codigo,
       creditos,
-      mencao: situacaoParaMencao(situacao),
+      mencao: mostrarMencoes ? mencaoManual : situacaoParaMencao(situacao),
       horarioSigaa: horarioSigaa.trim() || undefined,
       categoriaAlvo: isExt
         ? "EXTENSAO"
@@ -97,7 +110,7 @@ export function AddCourseModal({
       codigo: codigoAvulso.toUpperCase().trim(),
       nomeManual: nomeAvulso.trim() || undefined,
       creditos: Math.max(0, creditosAvulso),
-      mencao: situacaoParaMencao(situacao),
+      mencao: mostrarMencoes ? mencaoManual : situacaoParaMencao(situacao),
       horarioSigaa: horarioSigaa.trim() || undefined,
       categoriaAlvo: categoriaAvulsa,
     });
@@ -153,18 +166,37 @@ export function AddCourseModal({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <label className="text-slate-400">Situação:</label>
-              <select
-                value={situacao}
-                onChange={(e) => setSituacao(e.target.value as SituacaoSimples)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
-              >
-                {OPCOES_SITUACAO_SIMPLES.map((op) => (
-                  <option key={op.value} value={op.value}>
-                    {op.label}
-                  </option>
-                ))}
-              </select>
+              {mostrarMencoes ? (
+                <>
+                  <label className="text-slate-400">Menção:</label>
+                  <select
+                    value={mencaoManual}
+                    onChange={(e) => setMencaoManual(e.target.value as MencaoUnB)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                  >
+                    {OPCOES_MENCAO_COMPLETAS.map((op) => (
+                      <option key={op.value} value={op.value}>
+                        {op.label}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <label className="text-slate-400">Situação:</label>
+                  <select
+                    value={situacao}
+                    onChange={(e) => setSituacao(e.target.value as SituacaoSimples)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                  >
+                    {OPCOES_SITUACAO_SIMPLES.map((op) => (
+                      <option key={op.value} value={op.value}>
+                        {op.label}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
 
               <input
                 type="text"

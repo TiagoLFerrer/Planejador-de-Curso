@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Award, Plus, Trash2 } from "lucide-react";
 import { usePlanStore } from "../store/usePlanStore";
+import { SectionHelpButton } from "./HelpModal";
 import type { AtividadeExtracurricular, TipoAtividadeExtra } from "../types/curriculum";
 
 const TIPOS_ATIVIDADE: { value: TipoAtividadeExtra; label: string }[] = [
@@ -80,6 +81,7 @@ export function ExtraCreditsPanel() {
             </p>
           </div>
         </div>
+        <SectionHelpButton secao="EXTRAS" />
       </div>
 
       <form onSubmit={handleSubmit} className="grid gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3 md:grid-cols-6">

@@ -21,6 +21,7 @@ import {
 } from "../../core/pdf/sigaaPdfParser";
 import {
   mencaoParaSituacao,
+  OPCOES_MENCAO_COMPLETAS,
   OPCOES_SITUACAO_SIMPLES,
   situacaoParaMencao,
   type SituacaoSimples,
@@ -30,6 +31,7 @@ import type {
   CatalogoCursos,
   CursoResumo,
   MatrizCurricular,
+  MencaoUnB,
 } from "../../types/curriculum";
 
 interface PdfImporterModalProps {
@@ -46,6 +48,10 @@ export function PdfImporterModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const semestresExistentes = usePlanStore((s) => s.semestres);
+  const mostrarMencoes = Boolean(
+    usePlanStore((s) => s.configuracao.mostrarMencoes)
+  );
+  const atualizarConfiguracao = usePlanStore((s) => s.atualizarConfiguracao);
   const aplicarImportacaoPdf = usePlanStore((s) => s.aplicarImportacaoPdf);
 
   const [processando, setProcessando] = useState(false);
@@ -385,22 +391,48 @@ export function PdfImporterModal({
               ))}
 
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-100">
                     Conferência das Disciplinas Extraídas
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResultado(null);
-                      setDisciplinasEditadas([]);
-                      setExtrasEditadas([]);
-                    }}
-                    className="text-xs text-sky-400 hover:underline"
-                  >
-                    Carregar outro PDF
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        atualizarConfiguracao({ mostrarMencoes: !mostrarMencoes })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        mostrarMencoes
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      {mostrarMencoes
+                        ? "Exibindo menções (SS/MS/MM)"
+                        : "Mostrar menções no fluxograma"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResultado(null);
+                        setDisciplinasEditadas([]);
+                        setExtrasEditadas([]);
+                      }}
+                      className="text-xs text-sky-400 hover:underline"
+                    >
+                      Carregar outro PDF
+                    </button>
+                  </div>
                 </div>
+
+                {!mostrarMencoes && (
+                  <p className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-400">
+                    As menções reais do histórico (SS, MS, MM, etc.) foram reconhecidas e serão
+                    usadas na aba <strong className="text-slate-200">Calculadora de IRA</strong>,
+                    mas ficam ocultas no fluxograma enquanto a opção &quot;Mostrar menções&quot;
+                    estiver desativada.
+                  </p>
+                )}
 
                 {disciplinasPorSemestre.map(([semId, itens]) => (
                   <div
@@ -420,7 +452,9 @@ export function PdfImporterModal({
                             <th className="px-3 py-2">Código</th>
                             <th className="px-3 py-2">Disciplina</th>
                             <th className="px-3 py-2">Créd.</th>
-                            <th className="px-3 py-2">Situação</th>
+                            <th className="px-3 py-2">
+                              {mostrarMencoes ? "Menção" : "Situação"}
+                            </th>
                             <th className="px-3 py-2">Horário SIGAA</th>
                           </tr>
                         </thead>
@@ -490,23 +524,41 @@ export function PdfImporterModal({
                                   />
                                 </td>
                                 <td className="px-3 py-2">
-                                  <select
-                                    value={situacao}
-                                    onChange={(e) =>
-                                      atualizarDisciplina(item.idTemp, {
-                                        mencao: situacaoParaMencao(
-                                          e.target.value as SituacaoSimples
-                                        ),
-                                      })
-                                    }
-                                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
-                                  >
-                                    {OPCOES_SITUACAO_SIMPLES.map((op) => (
-                                      <option key={op.value} value={op.value}>
-                                        {op.label}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  {mostrarMencoes ? (
+                                    <select
+                                      value={item.mencao}
+                                      onChange={(e) =>
+                                        atualizarDisciplina(item.idTemp, {
+                                          mencao: e.target.value as MencaoUnB,
+                                        })
+                                      }
+                                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                                    >
+                                      {OPCOES_MENCAO_COMPLETAS.map((op) => (
+                                        <option key={op.value} value={op.value}>
+                                          {op.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <select
+                                      value={situacao}
+                                      onChange={(e) =>
+                                        atualizarDisciplina(item.idTemp, {
+                                          mencao: situacaoParaMencao(
+                                            e.target.value as SituacaoSimples
+                                          ),
+                                        })
+                                      }
+                                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                                    >
+                                      {OPCOES_SITUACAO_SIMPLES.map((op) => (
+                                        <option key={op.value} value={op.value}>
+                                          {op.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
                                 </td>
                                 <td className="px-3 py-2">
                                   <input

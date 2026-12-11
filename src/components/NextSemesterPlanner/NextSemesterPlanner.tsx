@@ -48,6 +48,7 @@ import {
   filtrarTurmasPorTermo,
 } from "../../services/suagrade/suaGradeClient";
 import { usePlanStore } from "../../store/usePlanStore";
+import { SectionHelpButton } from "../HelpModal";
 import type {
   ExpressaoLogica,
   MatrizCurricular,
@@ -689,6 +690,7 @@ export function NextSemesterPlanner({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <SectionHelpButton secao="PROXIMO_SEMESTRE" />
             <input
               ref={pdfInputRef}
               type="file"

@@ -153,6 +153,7 @@ export interface ConfiguracaoOtimizacao {
   omitirEstagio: boolean;
   codigosOmitidosManualmente: string[];
   considerarEmCursoComoAprovadas: boolean;
+  mostrarMencoes?: boolean;
   objetivo: "MINIMIZAR_SEMESTRES" | "EQUILIBRAR_CARGA";
   minCreditosPorSemestre: number;
   maxCreditosPorSemestre: number;

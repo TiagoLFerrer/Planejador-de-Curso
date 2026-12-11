@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Award,
   BookOpen,
+  Calculator,
   Calendar,
   Cpu,
   GitBranch,
@@ -11,6 +12,7 @@ import {
 import { CourseSelector } from "./components/CourseSelector";
 import { ExtraCreditsPanel } from "./components/ExtraCreditsPanel";
 import { InteractiveFlowchart } from "./components/Flowchart/InteractiveFlowchart";
+import { SectionHelpButton } from "./components/HelpModal";
 import { IraSimulatorPanel } from "./components/IraSimulatorPanel";
 import { NextSemesterPlanner } from "./components/NextSemesterPlanner/NextSemesterPlanner";
 import { OptimizerPanel } from "./components/OptimizerPanel";
@@ -41,6 +43,7 @@ type AbaPrincipal =
   | "FLUXOGRAMA"
   | "OTIMIZADOR"
   | "PROXIMO_SEMESTRE"
+  | "IRA"
   | "EXTRAS"
   | "MATRIZ";
 
@@ -280,6 +283,19 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setAbaAtiva("IRA")}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  abaAtiva === "IRA"
+                    ? "bg-sky-600 text-white"
+                    : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+                }`}
+              >
+                <Calculator className="h-4 w-4" />
+                Calculadora de IRA
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setAbaAtiva("EXTRAS")}
                 className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                   abaAtiva === "EXTRAS"
@@ -288,7 +304,7 @@ export default function App() {
                 }`}
               >
                 <Award className="h-4 w-4" />
-                Extras &amp; IRA ({atividadesExtras.length})
+                Atividades Extras ({atividadesExtras.length})
               </button>
 
               <button
@@ -332,20 +348,20 @@ export default function App() {
               />
             )}
 
-            {abaAtiva === "EXTRAS" && (
-              <div className="space-y-6">
-                <ExtraCreditsPanel />
-                <IraSimulatorPanel matriz={matrizAtual} />
-              </div>
-            )}
+            {abaAtiva === "IRA" && <IraSimulatorPanel matriz={matrizAtual} />}
+
+            {abaAtiva === "EXTRAS" && <ExtraCreditsPanel />}
 
             {abaAtiva === "MATRIZ" && (
               <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <div className="mb-4 flex items-center gap-2">
-                  <BookOpen className="h-4 w-4 text-sky-400" />
-                  <h2 className="text-base font-semibold">
-                    Fluxo Oficial de Obrigatórias — {matrizAtual.nomeCurso} ({matrizAtual.codigoMatriz})
-                  </h2>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="h-4 w-4 text-sky-400" />
+                    <h2 className="text-base font-semibold">
+                      Fluxo Oficial de Obrigatórias — {matrizAtual.nomeCurso} ({matrizAtual.codigoMatriz})
+                    </h2>
+                  </div>
+                  <SectionHelpButton secao="MATRIZ" />
                 </div>
 
                 <div className="flex gap-4 overflow-x-auto pb-2">

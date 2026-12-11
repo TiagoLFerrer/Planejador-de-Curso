@@ -331,4 +331,52 @@ describe("Decodificador de Horários e Parser de PDF do SIGAA-UnB", () => {
     );
     expect(sugerido?.codigoCurso).toBe("414639");
   });
+
+  it("preserva menções numéricas ao mesclar Atestado e atualiza MATR quando chega Histórico novo", () => {
+    const historicoInicial = parseLinhasSigaa([
+      "HISTÓRICO ESCOLAR",
+      "2026.1 MAT0025 CÁLCULO 1 90 SS",
+      "2026.1 CIC0004 ALGORITMOS E PROGRAMAÇÃO DE COMPUTADORES 90 MATR",
+    ]);
+
+    usePlanStore.getState().aplicarImportacaoPdf({
+      disciplinas: historicoInicial.disciplinas,
+      atividadesExtras: [],
+      modo: "SUBSTITUIR",
+    });
+
+    // Mesclar atestado com MATR não deve sobrescrever SS de MAT0025
+    const atestado = parseLinhasSigaa([
+      "ATESTADO DE MATRÍCULA",
+      "Período Letivo: 2026.1",
+      "MAT0025 CÁLCULO 1 02 24M34",
+      "CIC0004 ALGORITMOS E PROGRAMAÇÃO DE COMPUTADORES 01 35T23",
+    ]);
+
+    usePlanStore.getState().aplicarImportacaoPdf({
+      disciplinas: atestado.disciplinas,
+      atividadesExtras: [],
+      modo: "MESCLAR",
+    });
+
+    let discs = usePlanStore.getState().semestres[0].disciplinas;
+    expect(discs.find((d) => d.codigo === "MAT0025")?.mencao).toBe("SS");
+    expect(discs.find((d) => d.codigo === "MAT0025")?.horarioSigaa).toBe("24M34");
+
+    // Quando sai a nota final (MS) para CIC0004 no histórico, modo MESCLAR atualiza sem duplicar
+    const historicoAtualizado = parseLinhasSigaa([
+      "HISTÓRICO ESCOLAR",
+      "2026.1 CIC0004 ALGORITMOS E PROGRAMAÇÃO DE COMPUTADORES 90 MS",
+    ]);
+
+    usePlanStore.getState().aplicarImportacaoPdf({
+      disciplinas: historicoAtualizado.disciplinas,
+      atividadesExtras: [],
+      modo: "MESCLAR",
+    });
+
+    discs = usePlanStore.getState().semestres[0].disciplinas;
+    expect(discs).toHaveLength(2);
+    expect(discs.find((d) => d.codigo === "CIC0004")?.mencao).toBe("MS");
+  });
 });

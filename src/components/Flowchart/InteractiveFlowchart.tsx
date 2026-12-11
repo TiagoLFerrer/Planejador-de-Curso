@@ -44,7 +44,9 @@ import {
   ofertaCompativelComSemestre,
 } from "../../core/curriculum/seasonalOfferings";
 import {
+  estiloBadgeMencao,
   mencaoParaSituacao,
+  OPCOES_MENCAO_COMPLETAS,
   OPCOES_SITUACAO_SIMPLES,
   situacaoParaMencao,
   type SituacaoSimples,
@@ -61,6 +63,7 @@ import type {
   SemestreUsuario,
 } from "../../types/curriculum";
 import { ElectivesPanel } from "../ElectivesPanel";
+import { SectionHelpButton } from "../HelpModal";
 import { AddCourseModal } from "./AddCourseModal";
 
 interface InteractiveFlowchartProps {
@@ -136,10 +139,12 @@ export function InteractiveFlowchart({
   const removerDisciplinaDoSemestre = usePlanStore((s) => s.removerDisciplinaDoSemestre);
   const preencherComFluxoOficial = usePlanStore((s) => s.preencherComFluxoOficial);
   const alternarOmissaoManual = usePlanStore((s) => s.alternarOmissaoManual);
+  const atualizarConfiguracao = usePlanStore((s) => s.atualizarConfiguracao);
   const selecionarCenario = usePlanStore((s) => s.selecionarCenario);
   const criarCenario = usePlanStore((s) => s.criarCenario);
   const renomearCenario = usePlanStore((s) => s.renomearCenario);
   const removerCenario = usePlanStore((s) => s.removerCenario);
+  const mostrarMencoes = Boolean(configuracao.mostrarMencoes);
 
   const [subAba, setSubAba] = useState<"FLUXOGRAMA" | "OPTATIVAS">("FLUXOGRAMA");
   const [menuNovoCenarioAberto, setMenuNovoCenarioAberto] = useState(false);
@@ -671,6 +676,26 @@ export function InteractiveFlowchart({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => atualizarConfiguracao({ mostrarMencoes: !mostrarMencoes })}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                mostrarMencoes
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                  : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
+              }`}
+              title="Exibir ou ocultar as menções do histórico (SS, MS, MM...) nos cards do fluxograma"
+            >
+              {mostrarMencoes ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+              {mostrarMencoes ? "Menções visíveis" : "Mostrar menções"}
+            </button>
+
+            <SectionHelpButton secao="FLUXOGRAMA" />
+
             <select
               value={modoSetas}
               onChange={(e) =>
@@ -1112,6 +1137,16 @@ export function InteractiveFlowchart({
                                 {codUpper}
                               </span>
                               <div className="flex items-center gap-1">
+                                {mostrarMencoes && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${estiloBadgeMencao(
+                                      item.mencao
+                                    )}`}
+                                    title="Menção"
+                                  >
+                                    {item.mencao}
+                                  </span>
+                                )}
                                 <span className="rounded bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-300">
                                   {item.creditos} cr
                                 </span>
@@ -1204,25 +1239,45 @@ export function InteractiveFlowchart({
                               className="mt-2 flex items-center gap-1.5"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <select
-                                disabled={bloqueado}
-                                value={mencaoParaSituacao(item.mencao)}
-                                onChange={(e) =>
-                                  atualizarDisciplinaNoSemestre(sem.id, item.id, {
-                                    mencao: situacaoParaMencao(
-                                      e.target.value as SituacaoSimples
-                                    ),
-                                  })
-                                }
-                                aria-label={`Situação de ${codUpper}`}
-                                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-65"
-                              >
-                                {OPCOES_SITUACAO_SIMPLES.map((op) => (
-                                  <option key={op.value} value={op.value}>
-                                    {op.label}
-                                  </option>
-                                ))}
-                              </select>
+                              {mostrarMencoes ? (
+                                <select
+                                  disabled={bloqueado}
+                                  value={item.mencao}
+                                  onChange={(e) =>
+                                    atualizarDisciplinaNoSemestre(sem.id, item.id, {
+                                      mencao: e.target.value as MencaoUnB,
+                                    })
+                                  }
+                                  aria-label={`Menção de ${codUpper}`}
+                                  className="max-w-[132px] rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-65"
+                                >
+                                  {OPCOES_MENCAO_COMPLETAS.map((op) => (
+                                    <option key={op.value} value={op.value}>
+                                      {op.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <select
+                                  disabled={bloqueado}
+                                  value={mencaoParaSituacao(item.mencao)}
+                                  onChange={(e) =>
+                                    atualizarDisciplinaNoSemestre(sem.id, item.id, {
+                                      mencao: situacaoParaMencao(
+                                        e.target.value as SituacaoSimples
+                                      ),
+                                    })
+                                  }
+                                  aria-label={`Situação de ${codUpper}`}
+                                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-65"
+                                >
+                                  {OPCOES_SITUACAO_SIMPLES.map((op) => (
+                                    <option key={op.value} value={op.value}>
+                                      {op.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
 
                               {semestres.length > 1 && !bloqueado && (
                                 <select
