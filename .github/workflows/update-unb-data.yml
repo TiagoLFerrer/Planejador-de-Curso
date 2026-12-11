@@ -43,6 +43,9 @@ jobs:
             python scraper/scrape_unb.py --all
           fi
 
+      - name: Build global electives index
+        run: python scraper/build_optativas_index.py
+
       - name: Update Sua Grade UnB fallback offer snapshot
         continue-on-error: true
         run: python scraper/scrape_suagrade_fallback.py --max-codes 350

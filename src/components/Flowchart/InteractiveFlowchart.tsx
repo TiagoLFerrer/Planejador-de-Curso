@@ -23,6 +23,12 @@ import {
   validarPreRequisitosPorSemestre,
   type StatusDisciplinaFluxo,
 } from "../../core/curriculum/graph";
+import {
+  mencaoParaSituacao,
+  OPCOES_SITUACAO_SIMPLES,
+  situacaoParaMencao,
+  type SituacaoSimples,
+} from "../../core/curriculum/statusHelpers";
 import { formatarExpressao } from "../../core/prerequisites/evaluator";
 import { gerarCalendarioIcs } from "../../core/schedule/icsExporter";
 import { usePlanStore } from "../../store/usePlanStore";
@@ -50,28 +56,15 @@ interface SetaSvg {
   destaque: "ANCESTRAL" | "DESCENDENTE" | "CORREQ" | "NORMAL";
 }
 
-const MENCOES_CURTAS: MencaoUnB[] = [
-  "PLANEJADA",
-  "MATR",
-  "SS",
-  "MS",
-  "MM",
-  "MI",
-  "II",
-  "SR",
-  "TR",
-  "CC",
-  "DISP",
-  "APR",
-  "CUMP",
-];
-
 function estiloCardPorMencao(mencao: MencaoUnB): string {
   if (MENCOES_APROVADAS.has(mencao)) {
     return "border-emerald-500/50 bg-emerald-950/35";
   }
   if (mencao === "MATR") {
     return "border-sky-500/60 bg-sky-950/40";
+  }
+  if (mencao === "TR") {
+    return "border-slate-700/80 bg-slate-900/45 text-slate-400 opacity-55";
   }
   if (MENCOES_SEM_CREDITO.has(mencao)) {
     return "border-dashed border-rose-500/50 bg-rose-950/25 opacity-80";
@@ -358,13 +351,16 @@ export function InteractiveFlowchart({
 
         <div className="mb-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Aprovada
+            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Passou
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Em Curso (MATR)
+            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Em curso
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> Reprovada / Trancada
+            <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> Não passou
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-slate-500" /> Trancada (desconsiderada)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" /> Planejada
@@ -496,10 +492,12 @@ export function InteractiveFlowchart({
 
             <div className="relative z-20 flex gap-4">
               {semestres.map((sem, index) => {
-                const creditosSemestre = sem.disciplinas.reduce(
-                  (acc, item) => acc + item.creditos,
-                  0
-                );
+                const creditosSemestre = sem.disciplinas
+                  .filter((item) => item.mencao !== "TR")
+                  .reduce((acc, item) => acc + item.creditos, 0);
+                const qtdTrancadas = sem.disciplinas.filter(
+                  (item) => item.mencao === "TR"
+                ).length;
                 const disciplinasComHorario = sem.disciplinas.filter((d) =>
                   Boolean(d.horarioSigaa?.trim())
                 );
@@ -608,9 +606,12 @@ export function InteractiveFlowchart({
                       </div>
 
                       <div className="flex items-center justify-between text-[11px] text-slate-400">
-                        <span>{sem.disciplinas.length} disciplina(s)</span>
+                        <span>
+                          {sem.disciplinas.length} disciplina(s)
+                          {qtdTrancadas > 0 ? ` (${qtdTrancadas} tranc.)` : ""}
+                        </span>
                         <span className="font-semibold text-slate-200">
-                          {creditosSemestre} créditos
+                          {creditosSemestre} créditos válidos
                         </span>
                       </div>
                     </div>
@@ -710,6 +711,11 @@ export function InteractiveFlowchart({
                             </p>
 
                             <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {item.mencao === "TR" && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                                  Trancada (desconsiderada)
+                                </span>
+                              )}
                               {discMatriz?.isExtensao && (
                                 <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
                                   Extensão
@@ -747,18 +753,20 @@ export function InteractiveFlowchart({
                               onClick={(e) => e.stopPropagation()}
                             >
                               <select
-                                value={item.mencao}
+                                value={mencaoParaSituacao(item.mencao)}
                                 onChange={(e) =>
                                   atualizarDisciplinaNoSemestre(sem.id, item.id, {
-                                    mencao: e.target.value as MencaoUnB,
+                                    mencao: situacaoParaMencao(
+                                      e.target.value as SituacaoSimples
+                                    ),
                                   })
                                 }
-                                aria-label={`Menção de ${codUpper}`}
+                                aria-label={`Situação de ${codUpper}`}
                                 className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
                               >
-                                {MENCOES_CURTAS.map((m) => (
-                                  <option key={m} value={m}>
-                                    {m}
+                                {OPCOES_SITUACAO_SIMPLES.map((op) => (
+                                  <option key={op.value} value={op.value}>
+                                    {op.label}
                                   </option>
                                 ))}
                               </select>

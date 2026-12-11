@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { PaginaPdf, TokenPdf } from "../src/core/pdf/extractLines";
 import {
   mesclarResultadosPdf,
   parseLinhasSigaa,
+  parsePaginasSigaa,
   sugerirCursoNoCatalogo,
 } from "../src/core/pdf/sigaaPdfParser";
 import { extrairHorariosSigaa } from "../src/core/schedule/sigaaTime";
@@ -164,5 +166,169 @@ describe("Decodificador de Horários e Parser de PDF do SIGAA-UnB", () => {
     semestres = usePlanStore.getState().semestres;
     expect(semestres[1].disciplinas).toHaveLength(1);
     expect(semestres[1].disciplinas[0].horarioSigaa).toBe("35M12");
+  });
+
+  it("usa geometria (x, y) em parsePaginasSigaa, ignora ENADE/docentes/pendentes e casa matriz exata", () => {
+    const t = (text: string, x: number, y: number): TokenPdf => ({
+      text,
+      x,
+      y,
+      width: text.length * 4,
+    });
+
+    const pagina1: PaginaPdf = {
+      pagina: 1,
+      tokens: [
+        t("SIGAA - Sistema Integrado de Gestão de Atividades Acadêmicas", 150, 780),
+        t("Histórico Escolar - Emitido em: 01/01/2026", 40, 740),
+        t("Curso:", 40, 680),
+        t("MATEMÁTICA/MAT - BACHARELADO - DIURNO", 120, 680),
+        t("Currículo:", 40, 660),
+        t("1341/2 - 2024.2", 120, 660),
+        t("Componentes Curriculares Cursados/Cursando", 180, 560),
+        t("Ano/Período", 40, 540),
+        t("Componente Curricular", 120, 540),
+        t("CH", 380, 540),
+        t("Turma", 410, 540),
+        t("Freq %", 445, 540),
+        t("Nota", 485, 540),
+        t("Situação", 520, 540),
+
+        // Linha 1: ENADE (deve ser ignorada)
+        t("2026.2", 40, 515),
+        t("ENADE", 90, 515),
+        t("> INGRESSANTE REGULAR NAO HABILITADO", 130, 520),
+        t("0", 385, 515),
+        t("--", 525, 515),
+
+        // Linha 2: Obrigatória aprovada com nome acima e docente abaixo
+        t("2026.1", 40, 485),
+        t("MAT0025", 90, 485),
+        t("CÁLCULO 1", 130, 491),
+        t("Dr. FULANO DE TAL (30h), Dra. BELTRANA SILVA (60h)", 130, 479),
+        t("90", 385, 485),
+        t("02", 415, 485),
+        t("97,0", 450, 485),
+        t("SS", 490, 485),
+        t("APR", 525, 485),
+
+        // Linha 3: Optativa (*) aprovada com menção MM
+        t("2026.1", 40, 455),
+        t("*", 80, 455),
+        t("MAT0010", 90, 455),
+        t("GEOMETRIA ANALÍTICA PARA MATEMÁTICA", 130, 461),
+        t("Dr. CICLANO EXEMPLO (60h)", 130, 449),
+        t("60", 385, 455),
+        t("01", 415, 455),
+        t("96,0", 450, 455),
+        t("MM", 490, 455),
+        t("APR", 525, 455),
+
+        // Linha 4: Eletiva (#) TRANCADA (deve ser lida como TR)
+        t("2026.1", 40, 425),
+        t("#", 80, 425),
+        t("PAD0028", 90, 425),
+        t("ORGANIZAÇÃO DA EDUCAÇÃO BRASILEIRA", 130, 431),
+        t("Dra. DOCENTE FICTÍCIA (60h)", 130, 419),
+        t("60", 385, 425),
+        t("07", 415, 425),
+        t("--", 450, 425),
+        t("-", 490, 425),
+        t("TRANC", 525, 425),
+
+        // Linha 5: Monitoria (#) aprovada com APR e nota "--"
+        t("2026.2", 40, 395),
+        t("#", 80, 395),
+        t("MAT0371", 90, 395),
+        t("MONITORIA EM GEOMETRIA ANALÍTICA", 130, 401),
+        t("Dr. ORIENTADOR EXEMPLO (0h)", 130, 389),
+        t("30", 385, 395),
+        t("--", 415, 395),
+        t("--", 450, 395),
+        t("--", 490, 395),
+        t("APR", 525, 395),
+
+        // Linha 6: Matriculada atualmente
+        t("2026.2", 40, 365),
+        t("MAT0026", 90, 365),
+        t("CÁLCULO 2", 130, 371),
+        t("Dr. PROFESSOR TESTE (90h)", 130, 359),
+        t("90", 385, 365),
+        t("09", 415, 365),
+        t("100,0", 450, 365),
+        t("-", 490, 365),
+        t("MATR", 525, 365),
+
+        t("Legenda", 280, 320),
+      ],
+    };
+
+    const pagina2: PaginaPdf = {
+      pagina: 2,
+      tokens: [
+        t("Componentes Curriculares Obrigatórios Pendentes: 2", 160, 680),
+        t("MAT0027", 50, 640),
+        t("CÁLCULO 3", 120, 640),
+        t("90 h", 480, 640),
+      ],
+    };
+
+    const res = parsePaginasSigaa([pagina1, pagina2]);
+    expect(res.tipoDocumento).toBe("HISTORICO");
+    expect(res.cursoDetectado).toBe("MATEMÁTICA/MAT - BACHARELADO - DIURNO");
+    expect(res.matrizDetectada).toBe("1341/2");
+
+    // 5 disciplinas válidas (ENADE e pendentes da pág 2 ignorados)
+    expect(res.disciplinas).toHaveLength(5);
+
+    const calc1 = res.disciplinas.find((d) => d.codigo === "MAT0025");
+    expect(calc1?.nome).toBe("CÁLCULO 1"); // Sem nome do professor
+    expect(calc1?.creditos).toBe(6);
+    expect(calc1?.mencao).toBe("SS");
+
+    const ga = res.disciplinas.find((d) => d.codigo === "MAT0010");
+    expect(ga?.categoriaAlvo).toBe("OPTATIVA");
+    expect(ga?.mencao).toBe("MM");
+
+    const trancada = res.disciplinas.find((d) => d.codigo === "PAD0028");
+    expect(trancada?.mencao).toBe("TR");
+    expect(trancada?.categoriaAlvo).toBe("MODULO_LIVRE");
+
+    const monitoria = res.disciplinas.find((d) => d.codigo === "MAT0371");
+    expect(monitoria?.mencao).toBe("APR");
+    expect(monitoria?.creditos).toBe(2);
+    expect(monitoria?.categoriaAlvo).toBe("MODULO_LIVRE");
+
+    // Deve casar exatamente com Bacharelado (1341/2) e não Licenciatura (1325/2)
+    const cursosMock: CursoResumo[] = [
+      {
+        codigoCurso: "414638",
+        nome: "MATEMÁTICA",
+        grau: "Licenciatura",
+        turno: "DIURNO",
+        campus: "Darcy Ribeiro",
+        unidade: "MAT",
+        modalidade: "Presencial",
+        possuiDados: true,
+        matrizes: [{ codigoMatriz: "1325/2", anoVigor: 2024, ativa: true }],
+      },
+      {
+        codigoCurso: "414639",
+        nome: "MATEMÁTICA",
+        grau: "Bacharelado",
+        turno: "DIURNO",
+        campus: "Darcy Ribeiro",
+        unidade: "MAT",
+        modalidade: "Presencial",
+        possuiDados: true,
+        matrizes: [{ codigoMatriz: "1341/2", anoVigor: 2024, ativa: true }],
+      },
+    ];
+    const sugerido = sugerirCursoNoCatalogo(
+      res.cursoDetectado,
+      cursosMock,
+      res.matrizDetectada
+    );
+    expect(sugerido?.codigoCurso).toBe("414639");
   });
 });

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 SCRAPER_DIR = Path(__file__).resolve().parent
 if str(SCRAPER_DIR) not in sys.path:
     sys.path.insert(0, str(SCRAPER_DIR))
+
+from build_optativas_index import build_optativas_index
 
 from parse_sigaa_expr import (
     extract_corequisites,
@@ -182,6 +186,67 @@ class TestSigaaHtmlParsers(unittest.TestCase):
         self.assertEqual(detail["preRequisitos"], {"tipo": "DISCIPLINA", "codigo": "CIC0004"})
         self.assertEqual(detail["equivalencias"], {"tipo": "DISCIPLINA", "codigo": "CIC0015"})
         self.assertFalse(detail["isExtensao"])
+
+    def test_build_optativas_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cursos_dir = Path(tmp) / "cursos"
+            cursos_dir.mkdir(parents=True)
+            (cursos_dir / "100.json").write_text(
+                json.dumps(
+                    {
+                        "codigoCurso": "100",
+                        "matrizes": [
+                            {
+                                "disciplinas": {
+                                    "MAT0080": {
+                                        "codigo": "MAT0080",
+                                        "nome": "GRAFOS",
+                                        "creditos": 4,
+                                        "cargaHoraria": 60,
+                                        "natureza": "OPTATIVA",
+                                        "isExtensao": False,
+                                        "isEstagio": False,
+                                    },
+                                    "MAT0025": {
+                                        "codigo": "MAT0025",
+                                        "nome": "CALCULO 1",
+                                        "creditos": 6,
+                                        "cargaHoraria": 90,
+                                        "natureza": "OBRIGATORIA",
+                                    },
+                                }
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (cursos_dir / "200.json").write_text(
+                json.dumps(
+                    {
+                        "codigoCurso": "200",
+                        "matrizes": [
+                            {
+                                "disciplinas": {
+                                    "MAT0080": {
+                                        "codigo": "MAT0080",
+                                        "nome": "GRAFOS",
+                                        "creditos": 4,
+                                        "cargaHoraria": 60,
+                                        "natureza": "OPTATIVA",
+                                    }
+                                }
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            res = build_optativas_index(Path(tmp))
+            self.assertEqual(res["totalOptativas"], 1)
+            self.assertEqual(res["optativas"][0]["c"], "MAT0080")
+            self.assertEqual(res["optativas"][0]["cs"], ["100", "200"])
 
 
 if __name__ == "__main__":

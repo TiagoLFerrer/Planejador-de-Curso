@@ -9,21 +9,27 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
-import { extrairLinhasDoPdf } from "../../core/pdf/extractLines";
+import { extrairPaginasDoPdf } from "../../core/pdf/extractLines";
 import {
   mesclarResultadosPdf,
   parseLinhasSigaa,
+  parsePaginasSigaa,
   sugerirCursoNoCatalogo,
   type AtividadeExtraidaPdf,
   type DisciplinaExtraidaPdf,
   type ResultadoParsePdf,
 } from "../../core/pdf/sigaaPdfParser";
+import {
+  mencaoParaSituacao,
+  OPCOES_SITUACAO_SIMPLES,
+  situacaoParaMencao,
+  type SituacaoSimples,
+} from "../../core/curriculum/statusHelpers";
 import { usePlanStore } from "../../store/usePlanStore";
 import type {
   CatalogoCursos,
   CursoResumo,
   MatrizCurricular,
-  MencaoUnB,
 } from "../../types/curriculum";
 
 interface PdfImporterModalProps {
@@ -31,22 +37,6 @@ interface PdfImporterModalProps {
   matrizAtual: MatrizCurricular | null;
   onClose: () => void;
 }
-
-const MENCOES_CONFERENCIA: MencaoUnB[] = [
-  "SS",
-  "MS",
-  "MM",
-  "MI",
-  "II",
-  "SR",
-  "TR",
-  "CC",
-  "DISP",
-  "APR",
-  "CUMP",
-  "MATR",
-  "PLANEJADA",
-];
 
 export function PdfImporterModal({
   catalogo,
@@ -73,10 +63,14 @@ export function PdfImporterModal({
   const [aplicarCursoDetectado, setAplicarCursoDetectado] = useState(true);
 
   const cursoSugerido: CursoResumo | null = useMemo(() => {
-    if (!resultado?.cursoDetectado || !catalogo) {
+    if (!resultado || !catalogo) {
       return null;
     }
-    return sugerirCursoNoCatalogo(resultado.cursoDetectado, catalogo.cursos);
+    return sugerirCursoNoCatalogo(
+      resultado.cursoDetectado,
+      catalogo.cursos,
+      resultado.matrizDetectada
+    );
   }, [resultado, catalogo]);
 
   const processarArquivos = async (files: FileList | File[]) => {
@@ -93,8 +87,8 @@ export function PdfImporterModal({
       const nomes: string[] = [];
 
       for (const file of lista) {
-        const linhas = await extrairLinhasDoPdf(file);
-        const parsed = parseLinhasSigaa(linhas, matrizAtual);
+        const paginas = await extrairPaginasDoPdf(file);
+        const parsed = parsePaginasSigaa(paginas, matrizAtual);
         resultadosIndividuais.push(parsed);
         nomes.push(file.name);
       }
@@ -426,84 +420,110 @@ export function PdfImporterModal({
                             <th className="px-3 py-2">Código</th>
                             <th className="px-3 py-2">Disciplina</th>
                             <th className="px-3 py-2">Créd.</th>
-                            <th className="px-3 py-2">Menção</th>
+                            <th className="px-3 py-2">Situação</th>
                             <th className="px-3 py-2">Horário SIGAA</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/70">
-                          {itens.map((item) => (
-                            <tr key={item.idTemp} className="hover:bg-slate-900/40">
-                              <td className="px-3 py-2">
-                                <input
-                                  type="checkbox"
-                                  checked={item.selecionada}
-                                  onChange={(e) =>
-                                    atualizarDisciplina(item.idTemp, {
-                                      selecionada: e.target.checked,
-                                    })
-                                  }
-                                  className="h-4 w-4 rounded border-slate-700 bg-slate-800 text-sky-500"
-                                />
-                              </td>
-                              <td className="px-3 py-2">
-                                <input
-                                  type="text"
-                                  value={item.codigo}
-                                  onChange={(e) =>
-                                    atualizarDisciplina(item.idTemp, {
-                                      codigo: e.target.value.toUpperCase(),
-                                    })
-                                  }
-                                  className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
-                                />
-                              </td>
-                              <td className="px-3 py-2 text-slate-200">{item.nome}</td>
-                              <td className="px-3 py-2">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={24}
-                                  value={item.creditos}
-                                  onChange={(e) =>
-                                    atualizarDisciplina(item.idTemp, {
-                                      creditos: Number(e.target.value),
-                                    })
-                                  }
-                                  className="w-14 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
-                                />
-                              </td>
-                              <td className="px-3 py-2">
-                                <select
-                                  value={item.mencao}
-                                  onChange={(e) =>
-                                    atualizarDisciplina(item.idTemp, {
-                                      mencao: e.target.value as MencaoUnB,
-                                    })
-                                  }
-                                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                          {itens.map((item) => {
+                            const situacao = mencaoParaSituacao(item.mencao);
+                            const ehTrancada = situacao === "TRANCADA";
+                            return (
+                              <tr
+                                key={item.idTemp}
+                                className={
+                                  ehTrancada
+                                    ? "bg-slate-900/50 text-slate-500 opacity-65"
+                                    : "hover:bg-slate-900/40"
+                                }
+                              >
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={item.selecionada}
+                                    onChange={(e) =>
+                                      atualizarDisciplina(item.idTemp, {
+                                        selecionada: e.target.checked,
+                                      })
+                                    }
+                                    className="h-4 w-4 rounded border-slate-700 bg-slate-800 text-sky-500"
+                                  />
+                                </td>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="text"
+                                    value={item.codigo}
+                                    onChange={(e) =>
+                                      atualizarDisciplina(item.idTemp, {
+                                        codigo: e.target.value.toUpperCase(),
+                                      })
+                                    }
+                                    className={`w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs ${
+                                      ehTrancada ? "text-slate-400" : "text-slate-100"
+                                    }`}
+                                  />
+                                </td>
+                                <td
+                                  className={`px-3 py-2 ${
+                                    ehTrancada ? "text-slate-400 line-through" : "text-slate-200"
+                                  }`}
                                 >
-                                  {MENCOES_CONFERENCIA.map((m) => (
-                                    <option key={m} value={m}>
-                                      {m}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td className="px-3 py-2">
-                                <input
-                                  type="text"
-                                  value={item.horarioSigaa ?? ""}
-                                  onChange={(e) =>
-                                    atualizarDisciplina(item.idTemp, {
-                                      horarioSigaa: e.target.value.toUpperCase(),
-                                    })
-                                  }
-                                  placeholder="Ex: 24M34"
-                                  className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100 placeholder:text-slate-600"
-                                />
-                              </td>
-                            </tr>
-                          ))}
+                                  <span>{item.nome}</span>
+                                  {ehTrancada && (
+                                    <span className="ml-2 inline-block rounded bg-slate-800 px-1.5 py-0.5 text-[10px] no-underline text-slate-400">
+                                      Trancada (não contabilizada)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={24}
+                                    value={item.creditos}
+                                    onChange={(e) =>
+                                      atualizarDisciplina(item.idTemp, {
+                                        creditos: Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-14 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                                  />
+                                </td>
+                                <td className="px-3 py-2">
+                                  <select
+                                    value={situacao}
+                                    onChange={(e) =>
+                                      atualizarDisciplina(item.idTemp, {
+                                        mencao: situacaoParaMencao(
+                                          e.target.value as SituacaoSimples
+                                        ),
+                                      })
+                                    }
+                                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                                  >
+                                    {OPCOES_SITUACAO_SIMPLES.map((op) => (
+                                      <option key={op.value} value={op.value}>
+                                        {op.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="text"
+                                    value={item.horarioSigaa ?? ""}
+                                    onChange={(e) =>
+                                      atualizarDisciplina(item.idTemp, {
+                                        horarioSigaa: e.target.value.toUpperCase(),
+                                      })
+                                    }
+                                    placeholder="Ex: 24M34"
+                                    className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100 placeholder:text-slate-600"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>

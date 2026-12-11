@@ -1,28 +1,16 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import type { StatusDisciplinaFluxo } from "../../core/curriculum/graph";
+import {
+  OPCOES_SITUACAO_SIMPLES,
+  situacaoParaMencao,
+  type SituacaoSimples,
+} from "../../core/curriculum/statusHelpers";
 import type {
   DisciplinaNoSemestre,
   MatrizCurricular,
-  MencaoUnB,
   SemestreUsuario,
 } from "../../types/curriculum";
-
-const MENCOES_DISPONIVEIS: { value: MencaoUnB; label: string }[] = [
-  { value: "PLANEJADA", label: "PLANEJADA (Futura)" },
-  { value: "MATR", label: "MATR (Em Curso)" },
-  { value: "SS", label: "SS (Superior)" },
-  { value: "MS", label: "MS (Médio Superior)" },
-  { value: "MM", label: "MM (Médio)" },
-  { value: "MI", label: "MI (Reprovada)" },
-  { value: "II", label: "II (Reprovada)" },
-  { value: "SR", label: "SR (Sem Rendimento)" },
-  { value: "TR", label: "TR (Trancamento)" },
-  { value: "CC", label: "CC (Crédito Concedido)" },
-  { value: "DISP", label: "DISP (Dispensada)" },
-  { value: "APR", label: "APR (Aprovada)" },
-  { value: "CUMP", label: "CUMP (Cumprida)" },
-];
 
 interface AddCourseModalProps {
   semestre: SemestreUsuario;
@@ -42,11 +30,11 @@ export function AddCourseModal({
   const [modo, setModo] = useState<"CATALOGO" | "AVULSA">("CATALOGO");
   const [busca, setBusca] = useState("");
   const [apenasObrigatorias, setApenasObrigatorias] = useState(true);
-  const [mencao, setMencao] = useState<MencaoUnB>(
+  const [situacao, setSituacao] = useState<SituacaoSimples>(
     semestre.status === "CONCLUIDO"
-      ? "MM"
+      ? "APROVADA"
       : semestre.status === "EM_CURSO"
-        ? "MATR"
+        ? "EM_CURSO"
         : "PLANEJADA"
   );
   const [horarioSigaa, setHorarioSigaa] = useState("");
@@ -85,7 +73,7 @@ export function AddCourseModal({
     onAdd({
       codigo,
       creditos,
-      mencao,
+      mencao: situacaoParaMencao(situacao),
       horarioSigaa: horarioSigaa.trim() || undefined,
       categoriaAlvo: isExt
         ? "EXTENSAO"
@@ -105,7 +93,7 @@ export function AddCourseModal({
       codigo: codigoAvulso.toUpperCase().trim(),
       nomeManual: nomeAvulso.trim() || undefined,
       creditos: Math.max(0, creditosAvulso),
-      mencao,
+      mencao: situacaoParaMencao(situacao),
       horarioSigaa: horarioSigaa.trim() || undefined,
       categoriaAlvo: categoriaAvulsa,
     });
@@ -161,15 +149,15 @@ export function AddCourseModal({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <label className="text-slate-400">Menção:</label>
+              <label className="text-slate-400">Situação:</label>
               <select
-                value={mencao}
-                onChange={(e) => setMencao(e.target.value as MencaoUnB)}
+                value={situacao}
+                onChange={(e) => setSituacao(e.target.value as SituacaoSimples)}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
               >
-                {MENCOES_DISPONIVEIS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
+                {OPCOES_SITUACAO_SIMPLES.map((op) => (
+                  <option key={op.value} value={op.value}>
+                    {op.label}
                   </option>
                 ))}
               </select>

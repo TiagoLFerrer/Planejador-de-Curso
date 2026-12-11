@@ -460,6 +460,7 @@ export const usePlanStore = create<PlanStore>()(
               mencao: d.mencao,
               horarioSigaa: d.horarioSigaa?.trim() || undefined,
               turma: d.turma?.trim() || undefined,
+              categoriaAlvo: d.categoriaAlvo,
             });
             agrupadas.set(d.semestreId, lista);
           }

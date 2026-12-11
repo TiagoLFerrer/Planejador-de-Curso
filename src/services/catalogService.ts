@@ -1,6 +1,12 @@
-import type { ArquivoCurso, CatalogoCursos } from "../types/curriculum";
+import type {
+  ArquivoCurso,
+  CatalogoCursos,
+  CatalogoOptativas,
+  OptativaGlobalCompacta,
+} from "../types/curriculum";
 
 let catalogoCache: CatalogoCursos | null = null;
+let optativasCache: CatalogoOptativas | null = null;
 const cursoCache = new Map<string, ArquivoCurso>();
 
 function resolveDataUrl(relativePath: string): string {
@@ -38,7 +44,40 @@ export async function carregarCurso(codigoCurso: string): Promise<ArquivoCurso> 
   return data;
 }
 
+export async function carregarCatalogoOptativas(): Promise<CatalogoOptativas> {
+  if (optativasCache) {
+    return optativasCache;
+  }
+  const response = await fetch(resolveDataUrl("optativas_unb.json"));
+  if (!response.ok) {
+    throw new Error(
+      `Não foi possível carregar o índice global de optativas (HTTP ${response.status}).`
+    );
+  }
+  const raw = (await response.json()) as {
+    atualizadoEm: string;
+    totalOptativas: number;
+    optativas: OptativaGlobalCompacta[];
+  };
+  const normalizado: CatalogoOptativas = {
+    atualizadoEm: raw.atualizadoEm,
+    totalOptativas: raw.totalOptativas,
+    optativas: (raw.optativas ?? []).map((item) => ({
+      codigo: item.c,
+      nome: item.n,
+      creditos: item.cr,
+      cargaHoraria: item.ch,
+      isExtensao: item.ext,
+      isEstagio: item.est,
+      cursos: item.cs,
+    })),
+  };
+  optativasCache = normalizado;
+  return normalizado;
+}
+
 export function limparCacheCatalogo(): void {
   catalogoCache = null;
+  optativasCache = null;
   cursoCache.clear();
 }

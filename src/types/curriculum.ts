@@ -179,3 +179,33 @@ export interface TurmaOferta {
   vagasOcupadas?: number;
   periodo: string;
 }
+
+// ==========================================
+// 4. ÍNDICE GLOBAL DE OPTATIVAS DA UNB
+// ==========================================
+
+export interface OptativaGlobalCompacta {
+  c: string;
+  n: string;
+  cr: number;
+  ch: number;
+  ext: boolean;
+  est: boolean;
+  cs: string[];
+}
+
+export interface OptativaGlobal {
+  codigo: string;
+  nome: string;
+  creditos: number;
+  cargaHoraria: number;
+  isExtensao: boolean;
+  isEstagio: boolean;
+  cursos: string[];
+}
+
+export interface CatalogoOptativas {
+  atualizadoEm: string;
+  totalOptativas: number;
+  optativas: OptativaGlobal[];
+}

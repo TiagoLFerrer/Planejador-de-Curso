@@ -7,6 +7,7 @@ import {
   validarPreRequisitosPorSemestre,
 } from "../src/core/curriculum/graph";
 import { calcularResumoProgresso } from "../src/core/curriculum/progress";
+import { mencaoParaSituacao, situacaoParaMencao } from "../src/core/curriculum/statusHelpers";
 import { DEFAULT_CONFIGURACAO } from "../src/store/usePlanStore";
 import type {
   AtividadeExtracurricular,
@@ -253,5 +254,26 @@ describe("Grafo Curricular e Status de Fluxograma", () => {
     expect(resumo.extras.porCategoria.MODULO_LIVRE).toBe(2);
     expect(resumo.extras.porCategoria.EXTENSAO).toBe(4);
     expect(resumo.integralizacao.cargaHorariaAprovada).toBe(90 + 90);
+  });
+
+  it("simplifica menções para Passou (>= MM), Não passou, Trancada, Em curso e Planejada", () => {
+    expect(mencaoParaSituacao("SS")).toBe("APROVADA");
+    expect(mencaoParaSituacao("MS")).toBe("APROVADA");
+    expect(mencaoParaSituacao("MM")).toBe("APROVADA");
+    expect(mencaoParaSituacao("APR")).toBe("APROVADA");
+    expect(mencaoParaSituacao("DISP")).toBe("APROVADA");
+    expect(mencaoParaSituacao("CC")).toBe("APROVADA");
+
+    expect(mencaoParaSituacao("MI")).toBe("REPROVADA");
+    expect(mencaoParaSituacao("II")).toBe("REPROVADA");
+    expect(mencaoParaSituacao("SR")).toBe("REPROVADA");
+
+    expect(mencaoParaSituacao("TR")).toBe("TRANCADA");
+    expect(mencaoParaSituacao("MATR")).toBe("EM_CURSO");
+    expect(mencaoParaSituacao("PLANEJADA")).toBe("PLANEJADA");
+
+    expect(situacaoParaMencao("APROVADA")).toBe("APR");
+    expect(situacaoParaMencao("REPROVADA")).toBe("MI");
+    expect(situacaoParaMencao("TRANCADA")).toBe("TR");
   });
 });

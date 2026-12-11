@@ -320,7 +320,11 @@ export default function App() {
             )}
 
             {abaAtiva === "OPTATIVAS" && (
-              <ElectivesPanel matriz={matrizAtual} resumo={resumoProgresso} />
+              <ElectivesPanel
+                matriz={matrizAtual}
+                resumo={resumoProgresso}
+                catalogoCursos={catalogo}
+              />
             )}
 
             {abaAtiva === "EXTRAS" && (

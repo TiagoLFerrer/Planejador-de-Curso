@@ -1,40 +1,92 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { BookMarked, Compass, Plus, Search } from "lucide-react";
 import type { ResumoProgresso } from "../core/curriculum/progress";
-import { buscarOferta } from "../services/suagrade/suaGradeClient";
+import {
+  OPCOES_SITUACAO_SIMPLES,
+  situacaoParaMencao,
+  type SituacaoSimples,
+} from "../core/curriculum/statusHelpers";
+import { carregarCatalogoOptativas } from "../services/catalogService";
 import { usePlanStore } from "../store/usePlanStore";
 import type {
-  DisciplinaMatriz,
+  CatalogoCursos,
+  CatalogoOptativas,
+  DisciplinaNoSemestre,
   MatrizCurricular,
-  MencaoUnB,
-  TurmaOferta,
+  OptativaGlobal,
 } from "../types/curriculum";
 
 interface ElectivesPanelProps {
   matriz: MatrizCurricular;
   resumo: ResumoProgresso;
+  catalogoCursos: CatalogoCursos | null;
 }
 
-export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
+type EscopoBuscaOptativa = "TODAS_UNB" | "MEU_CURSO" | "MODULO_LIVRE";
+
+function stripAccentsLower(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+export function ElectivesPanel({
+  matriz,
+  resumo,
+  catalogoCursos,
+}: ElectivesPanelProps) {
   const semestres = usePlanStore((s) => s.semestres);
   const adicionarSemestre = usePlanStore((s) => s.adicionarSemestre);
   const adicionarDisciplinaNoSemestre = usePlanStore(
     (s) => s.adicionarDisciplinaNoSemestre
   );
 
-  const [buscaOpt, setBuscaOpt] = useState("");
+  const [catalogoOptativas, setCatalogoOptativas] = useState<CatalogoOptativas | null>(
+    null
+  );
+  const [carregandoOptativas, setCarregandoOptativas] = useState(true);
+  const [erroOptativas, setErroOptativas] = useState<string | null>(null);
+
+  const [busca, setBusca] = useState("");
+  const [escopo, setEscopo] = useState<EscopoBuscaOptativa>("TODAS_UNB");
+  const [cursoOrigemFiltro, setCursoOrigemFiltro] = useState("TODOS");
+  const [limiteExibicao, setLimiteExibicao] = useState(60);
+
   const [semestreAlvo, setSemestreAlvo] = useState(
     semestres.find((s) => s.status === "PLANEJADO")?.id ?? semestres[0]?.id ?? ""
   );
-  const [mencaoInicial, setMencaoInicial] = useState<MencaoUnB>("PLANEJADA");
+  const [situacaoInicial, setSituacaoInicial] = useState<SituacaoSimples>("PLANEJADA");
 
-  // Módulo livre (catálogo Sua Grade + entrada livre)
-  const [buscaLivre, setBuscaLivre] = useState("");
-  const [ofertasLivres, setOfertasLivres] = useState<TurmaOferta[]>([]);
+  // Adição manual fora do catálogo
   const [codManual, setCodManual] = useState("");
   const [nomeManual, setNomeManual] = useState("");
   const [credManual, setCredManual] = useState(4);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    let ativo = true;
+    setCarregandoOptativas(true);
+    carregarCatalogoOptativas()
+      .then((dados) => {
+        if (ativo) {
+          setCatalogoOptativas(dados);
+        }
+      })
+      .catch((err: unknown) => {
+        if (ativo) {
+          setErroOptativas(
+            err instanceof Error ? err.message : "Erro ao carregar optativas da UnB."
+          );
+        }
+      })
+      .finally(() => {
+        if (ativo) setCarregandoOptativas(false);
+      });
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (semestreAlvo && semestres.some((s) => s.id === semestreAlvo)) {
@@ -47,37 +99,80 @@ export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
     setSemestreAlvo(alvo);
   }, [semestres, semestreAlvo]);
 
-  useEffect(() => {
-    let ativo = true;
-    buscarOferta(buscaLivre, "2026.2").then((res) => {
-      if (!ativo) return;
-      const vistos = new Set<string>();
-      const unicas: TurmaOferta[] = [];
-      for (const t of res.turmas) {
-        if (!vistos.has(t.codigoDisciplina)) {
-          vistos.add(t.codigoDisciplina);
-          unicas.push(t);
-        }
-      }
-      setOfertasLivres(unicas.slice(0, 30));
-    });
-    return () => {
-      ativo = false;
-    };
-  }, [buscaLivre]);
+  const nomesCursosPorId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of catalogoCursos?.cursos ?? []) {
+      map.set(c.codigoCurso, `${c.nome} (${c.turno})`);
+    }
+    return map;
+  }, [catalogoCursos]);
 
-  const optativasMatriz = useMemo(() => {
-    const termo = buscaOpt.trim().toLowerCase();
-    return Object.values(matriz.disciplinas)
-      .filter((d) => d.natureza === "OPTATIVA")
-      .filter((d) => {
-        if (!termo) return true;
-        return (
-          d.codigo.toLowerCase().includes(termo) || d.nome.toLowerCase().includes(termo)
-        );
-      })
-      .sort((a, b) => a.codigo.localeCompare(b.codigo));
-  }, [matriz, buscaOpt]);
+  // Junta optativas do índice global + eventuais optativas da matriz atual
+  const todasOptativasUnificadas = useMemo(() => {
+    const mapa = new Map<string, OptativaGlobal>();
+
+    for (const item of catalogoOptativas?.optativas ?? []) {
+      mapa.set(item.codigo.toUpperCase(), item);
+    }
+
+    for (const disc of Object.values(matriz.disciplinas)) {
+      if (disc.natureza !== "OPTATIVA") continue;
+      const cod = disc.codigo.toUpperCase();
+      const existente = mapa.get(cod);
+      if (existente) {
+        if (!existente.cursos.includes(matriz.codigoCurso)) {
+          mapa.set(cod, {
+            ...existente,
+            cursos: [...existente.cursos, matriz.codigoCurso],
+          });
+        }
+      } else {
+        mapa.set(cod, {
+          codigo: cod,
+          nome: disc.nome,
+          creditos: disc.creditos,
+          cargaHoraria: disc.cargaHoraria,
+          isExtensao: disc.isExtensao,
+          isEstagio: disc.isEstagio,
+          cursos: [matriz.codigoCurso],
+        });
+      }
+    }
+
+    return Array.from(mapa.values()).sort((a, b) => a.codigo.localeCompare(b.codigo));
+  }, [catalogoOptativas, matriz]);
+
+  const resultadosFiltrados = useMemo(() => {
+    const termo = stripAccentsLower(busca.trim());
+
+    return todasOptativasUnificadas.filter((item) => {
+      const discMatriz = matriz.disciplinas[item.codigo];
+      const ehOptativaDoCurso = discMatriz?.natureza === "OPTATIVA";
+      const ehObrigatoriaDoCurso = discMatriz?.natureza === "OBRIGATORIA";
+      const ehModuloLivre = !ehOptativaDoCurso && !ehObrigatoriaDoCurso;
+
+      if (escopo === "MEU_CURSO" && !ehOptativaDoCurso) {
+        return false;
+      }
+      if (escopo === "MODULO_LIVRE" && !ehModuloLivre) {
+        return false;
+      }
+      if (cursoOrigemFiltro !== "TODOS" && !item.cursos.includes(cursoOrigemFiltro)) {
+        return false;
+      }
+      if (!termo) {
+        return true;
+      }
+      return (
+        item.codigo.toLowerCase().includes(termo) ||
+        stripAccentsLower(item.nome).includes(termo)
+      );
+    });
+  }, [todasOptativasUnificadas, busca, escopo, cursoOrigemFiltro, matriz]);
+
+  useEffect(() => {
+    setLimiteExibicao(60);
+  }, [busca, escopo, cursoOrigemFiltro]);
 
   const garantirSemestreDestino = (): string => {
     if (semestreAlvo && semestres.some((s) => s.id === semestreAlvo)) {
@@ -88,29 +183,32 @@ export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
     return criado;
   };
 
-  const handleAdicionarOptativa = (disc: DisciplinaMatriz) => {
+  const handleAdicionarOptativaGlobal = (item: OptativaGlobal) => {
     const destino = garantirSemestreDestino();
-    adicionarDisciplinaNoSemestre(destino, {
-      codigo: disc.codigo,
-      creditos: disc.creditos,
-      mencao: mencaoInicial,
-      categoriaAlvo: "OPTATIVA",
-    });
-    setFeedback(`Optativa ${disc.codigo} adicionada em ${destino}.`);
-  };
+    const discMatriz = matriz.disciplinas[item.codigo];
+    let categoriaAlvo: NonNullable<DisciplinaNoSemestre["categoriaAlvo"]> = "MODULO_LIVRE";
 
-  const handleAdicionarLivreCatalogo = (turma: TurmaOferta) => {
-    const destino = garantirSemestreDestino();
+    if (discMatriz?.natureza === "OPTATIVA") {
+      categoriaAlvo = "OPTATIVA";
+    } else if (discMatriz?.natureza === "OBRIGATORIA") {
+      categoriaAlvo = discMatriz.isExtensao ? "EXTENSAO" : "OBRIGATORIA";
+    }
+
     adicionarDisciplinaNoSemestre(destino, {
-      codigo: turma.codigoDisciplina,
-      nomeManual: turma.nomeDisciplina,
-      creditos: 4,
-      mencao: mencaoInicial,
-      horarioSigaa: turma.horarioSigaa || undefined,
-      turma: turma.turma,
-      categoriaAlvo: "MODULO_LIVRE",
+      codigo: item.codigo,
+      nomeManual: discMatriz ? undefined : item.nome,
+      creditos: discMatriz?.creditos ?? item.creditos,
+      mencao: situacaoParaMencao(situacaoInicial),
+      categoriaAlvo,
     });
-    setFeedback(`Módulo livre ${turma.codigoDisciplina} adicionado em ${destino}.`);
+
+    const rotuloCat =
+      categoriaAlvo === "OPTATIVA"
+        ? "Optativa"
+        : categoriaAlvo === "MODULO_LIVRE"
+          ? "Módulo Livre"
+          : "Obrigatória";
+    setFeedback(`${item.codigo} adicionada em ${destino} como ${rotuloCat}.`);
   };
 
   const handleAdicionarLivreManual = (e: FormEvent) => {
@@ -121,7 +219,7 @@ export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
       codigo: codManual.toUpperCase().trim(),
       nomeManual: nomeManual.trim() || undefined,
       creditos: Math.max(0, credManual),
-      mencao: mencaoInicial,
+      mencao: situacaoParaMencao(situacaoInicial),
       categoriaAlvo: "MODULO_LIVRE",
     });
     setFeedback(`Módulo livre ${codManual.toUpperCase()} adicionado em ${destino}.`);
@@ -153,6 +251,11 @@ export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
         )
       : 100;
 
+  const cursosDisponiveisParaFiltro = useMemo(
+    () => (catalogoCursos?.cursos ?? []).filter((c) => c.possuiDados),
+    [catalogoCursos]
+  );
+
   return (
     <div className="space-y-6">
       <section className="grid gap-4 md:grid-cols-2">
@@ -175,7 +278,7 @@ export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Módulo Livre / Eletivos (inclui Monitorias/Extras)</span>
+            <span>Módulo Livre / Eletivos (inclui Optativas de Outros Cursos)</span>
             <span className="font-semibold text-purple-300">{pctLivre}%</span>
           </div>
           <p className="mt-1 text-xl font-bold text-slate-100">
@@ -211,156 +314,222 @@ export function ElectivesPanel({ matriz, resumo }: ElectivesPanelProps) {
           </select>
 
           <select
-            value={mencaoInicial}
-            onChange={(e) => setMencaoInicial(e.target.value as MencaoUnB)}
+            value={situacaoInicial}
+            onChange={(e) => setSituacaoInicial(e.target.value as SituacaoSimples)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
           >
-            <option value="PLANEJADA">PLANEJADA</option>
-            <option value="MATR">MATR (Em Curso)</option>
-            <option value="SS">SS</option>
-            <option value="MS">MS</option>
-            <option value="MM">MM</option>
+            {OPCOES_SITUACAO_SIMPLES.map((op) => (
+              <option key={op.value} value={op.value}>
+                {op.label}
+              </option>
+            ))}
           </select>
         </div>
 
         {feedback && <span className="font-medium text-emerald-400">{feedback}</span>}
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Catálogo de Optativas da Matriz */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <BookMarked className="h-4 w-4 text-sky-400" />
-            <h3 className="text-sm font-semibold text-slate-100">
-              Optativas da Matriz ({optativasMatriz.length})
-            </h3>
+      <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BookMarked className="h-5 w-5 text-sky-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                Pesquisa Global de Matérias Optativas da UnB (
+                {todasOptativasUnificadas.length.toLocaleString("pt-BR")} disponíveis)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Optativas da sua matriz contam como <strong>Optativa</strong>; optativas de
+                outros cursos da UnB são adicionadas automaticamente como{" "}
+                <strong>Módulo Livre</strong>.
+              </p>
+            </div>
           </div>
+        </div>
 
-          <div className="relative mb-3">
+        {erroOptativas && (
+          <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {erroOptativas}
+          </p>
+        )}
+
+        <div className="grid gap-3 md:grid-cols-12">
+          <div className="relative md:col-span-5">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
-              value={buscaOpt}
-              onChange={(e) => setBuscaOpt(e.target.value)}
-              placeholder="Filtrar optativas por código ou nome..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar em todos os cursos por código ou nome (ex: MAT0080, IA, Direito)..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>
 
-          <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
-            {optativasMatriz.slice(0, 80).map((disc) => (
+          <div className="md:col-span-3">
+            <select
+              value={escopo}
+              onChange={(e) => setEscopo(e.target.value as EscopoBuscaOptativa)}
+              aria-label="Escopo das optativas"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            >
+              <option value="TODAS_UNB">Todas as optativas da UnB</option>
+              <option value="MEU_CURSO">Apenas optativas do meu curso</option>
+              <option value="MODULO_LIVRE">Apenas Módulo Livre (outros cursos)</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-4">
+            <select
+              value={cursoOrigemFiltro}
+              onChange={(e) => setCursoOrigemFiltro(e.target.value)}
+              aria-label="Filtrar por curso de origem"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            >
+              <option value="TODOS">Todos os cursos da UnB ({cursosDisponiveisParaFiltro.length})</option>
+              {cursosDisponiveisParaFiltro.map((c) => (
+                <option key={c.codigoCurso} value={c.codigoCurso}>
+                  {c.nome} • {c.grau} • {c.turno}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-slate-400">
+          <span>
+            {carregandoOptativas
+              ? "Carregando catálogo global de optativas..."
+              : `${resultadosFiltrados.length.toLocaleString("pt-BR")} matéria(s) encontrada(s)`}
+          </span>
+        </div>
+
+        <div className="grid max-h-[460px] gap-2.5 overflow-y-auto pr-1 md:grid-cols-2">
+          {resultadosFiltrados.slice(0, limiteExibicao).map((item) => {
+            const discMatriz = matriz.disciplinas[item.codigo];
+            const ehOptativaDoCurso = discMatriz?.natureza === "OPTATIVA";
+            const ehObrigatoriaDoCurso = discMatriz?.natureza === "OBRIGATORIA";
+            const primeirosCursos = item.cursos
+              .slice(0, 2)
+              .map((cid) => nomesCursosPorId.get(cid) ?? cid);
+            const restantes = Math.max(0, item.cursos.length - 2);
+
+            return (
               <div
-                key={disc.codigo}
-                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/75 px-3 py-2 text-xs"
+                key={item.codigo}
+                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2.5 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-semibold text-slate-100">
-                      {disc.codigo}
+                      {item.codigo}
                     </span>
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                      {disc.creditos} cr ({disc.cargaHoraria}h)
+                      {item.creditos} cr ({item.cargaHoraria}h)
                     </span>
+                    {ehOptativaDoCurso && (
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                        Optativa do curso
+                      </span>
+                    )}
+                    {ehObrigatoriaDoCurso && (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        Obrigatória do curso
+                      </span>
+                    )}
+                    {!ehOptativaDoCurso && !ehObrigatoriaDoCurso && (
+                      <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+                        Módulo Livre
+                      </span>
+                    )}
                   </div>
-                  <p className="truncate text-slate-300">{disc.nome}</p>
+                  <p className="truncate font-medium text-slate-200">{item.nome}</p>
+                  {primeirosCursos.length > 0 && (
+                    <p className="truncate text-[10px] text-slate-400">
+                      Optativa em: {primeirosCursos.join(", ")}
+                      {restantes > 0 ? ` +${restantes} curso(s)` : ""}
+                    </p>
+                  )}
                 </div>
+
                 <button
                   type="button"
-                  onClick={() => handleAdicionarOptativa(disc)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                  onClick={() => handleAdicionarOptativaGlobal(item)}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white ${
+                    ehOptativaDoCurso
+                      ? "bg-sky-600 hover:bg-sky-500"
+                      : ehObrigatoriaDoCurso
+                        ? "bg-emerald-600 hover:bg-emerald-500"
+                        : "bg-purple-600 hover:bg-purple-500"
+                  }`}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Adicionar
+                  {ehOptativaDoCurso
+                    ? "Optativa"
+                    : ehObrigatoriaDoCurso
+                      ? "Obrig."
+                      : "Mód. Livre"}
                 </button>
               </div>
-            ))}
-          </div>
-        </section>
+            );
+          })}
+        </div>
 
-        {/* Módulo Livre */}
-        <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 text-purple-400" />
-            <h3 className="text-sm font-semibold text-slate-100">
-              Módulo Livre (Qualquer Disciplina da UnB)
-            </h3>
+        {resultadosFiltrados.length > limiteExibicao && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => setLimiteExibicao((n) => n + 60)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-4 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500"
+            >
+              Mostrar mais ({resultadosFiltrados.length - limiteExibicao} restantes)
+            </button>
           </div>
+        )}
+      </section>
 
-          <form
-            onSubmit={handleAdicionarLivreManual}
-            className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs sm:grid-cols-4"
+      <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <Compass className="h-4 w-4 text-purple-400" />
+          <h3 className="text-sm font-semibold text-slate-100">
+            Adicionar Código Avulso (Módulo Livre)
+          </h3>
+        </div>
+
+        <form
+          onSubmit={handleAdicionarLivreManual}
+          className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs sm:grid-cols-5"
+        >
+          <input
+            type="text"
+            required
+            value={codManual}
+            onChange={(e) => setCodManual(e.target.value.toUpperCase())}
+            placeholder="Código (ex: MUS0001)"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-slate-100"
+          />
+          <input
+            type="text"
+            value={nomeManual}
+            onChange={(e) => setNomeManual(e.target.value)}
+            placeholder="Nome da disciplina (opcional)"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 sm:col-span-2"
+          />
+          <input
+            type="number"
+            min={1}
+            max={16}
+            value={credManual}
+            onChange={(e) => setCredManual(Number(e.target.value))}
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+          />
+          <button
+            type="submit"
+            className="rounded bg-purple-600 px-3 py-1.5 font-semibold text-white hover:bg-purple-500"
           >
-            <input
-              type="text"
-              required
-              value={codManual}
-              onChange={(e) => setCodManual(e.target.value.toUpperCase())}
-              placeholder="Código (ex: MUS0001)"
-              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-slate-100"
-            />
-            <input
-              type="text"
-              value={nomeManual}
-              onChange={(e) => setNomeManual(e.target.value)}
-              placeholder="Nome (opcional)"
-              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 sm:col-span-2"
-            />
-            <div className="flex gap-1.5">
-              <input
-                type="number"
-                min={1}
-                max={16}
-                value={credManual}
-                onChange={(e) => setCredManual(Number(e.target.value))}
-                className="w-14 rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100"
-              />
-              <button
-                type="submit"
-                className="flex-1 rounded bg-purple-600 px-2.5 py-1.5 font-semibold text-white hover:bg-purple-500"
-              >
-                + Livre
-              </button>
-            </div>
-          </form>
-
-          <div>
-            <div className="relative mb-2">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={buscaLivre}
-                onChange={(e) => setBuscaLivre(e.target.value)}
-                placeholder="Pesquisar disciplina da UnB (via Sua Grade UnB / snapshot)..."
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100"
-              />
-            </div>
-
-            <div className="max-h-[300px] space-y-2 overflow-y-auto pr-1">
-              {ofertasLivres.map((t) => (
-                <div
-                  key={`${t.codigoDisciplina}_${t.turma}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/75 px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono font-semibold text-slate-100">
-                      {t.codigoDisciplina}
-                    </span>
-                    <p className="truncate text-slate-300">{t.nomeDisciplina}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAdicionarLivreCatalogo(t)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-purple-500/40 bg-purple-500/15 px-2.5 py-1 text-xs font-semibold text-purple-200 hover:bg-purple-500/25"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Mód. Livre
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      </div>
+            + Módulo Livre
+          </button>
+        </form>
+      </section>
     </div>
   );
 }

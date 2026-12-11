@@ -1,11 +1,13 @@
 import type {
   AtividadeExtracurricular,
   CursoResumo,
+  DisciplinaNoSemestre,
   MatrizCurricular,
   MencaoUnB,
   TipoAtividadeExtra,
 } from "../../types/curriculum";
 import { extrairHorariosSigaa } from "../schedule/sigaaTime";
+import { agruparTokensEmLinhas, type PaginaPdf, type TokenPdf } from "./extractLines";
 
 export type TipoDocumentoSigaa = "HISTORICO" | "ATESTADO_MATRICULA" | "DESCONHECIDO";
 
@@ -19,6 +21,7 @@ export interface DisciplinaExtraidaPdf {
   mencao: MencaoUnB;
   turma?: string;
   horarioSigaa?: string;
+  categoriaAlvo?: DisciplinaNoSemestre["categoriaAlvo"];
   selecionada: boolean;
 }
 
@@ -43,23 +46,21 @@ export interface ResultadoParsePdf {
   avisos: string[];
 }
 
-const MENCOES_EXATAS = new Set<MencaoUnB>([
+const MENCOES_APROVADAS_EXATAS = new Set<MencaoUnB>([
   "SS",
   "MS",
   "MM",
-  "MI",
-  "II",
-  "SR",
-  "TR",
-  "CC",
-  "DISP",
   "APR",
+  "CC",
   "CUMP",
-  "MATR",
+  "DISP",
 ]);
-
+const MENCOES_REPROVADAS_EXATAS = new Set<MencaoUnB>(["MI", "II", "SR"]);
 const CODIGO_DISCIPLINA_RE = /\b([A-Z]{2,6}\d{3,5})\b/;
-const SEMESTRE_INICIO_RE = /^(?:[*e&#§]\s*)?(\d{4}[./][0-4]|--)(?=\s|$)/;
+const PERIODO_ANCHOR_RE = /^(\d{4}[./][0-4]|--)$/;
+const SEMESTRE_INICIO_RE = /^(?:[*e&#@§%]\s*)?(\d{4}[./][0-4]|--)(?=\s|$)/;
+const DOCENTE_RE =
+  /^(?:Dr\.?|Dra\.?|MSc\.?|Me\.?|Ma\.?|Esp\.?|Prof\.?|Grad\.?)\s+[A-ZÀ-Ú]/i;
 
 function stripAccentsUpper(text: string): string {
   return text
@@ -82,31 +83,139 @@ function normalizarPeriodo(raw: string | null | undefined): string {
 }
 
 /**
- * Converte menções curtas ou descrições textuais do SIGAA para MencaoUnB.
+ * Converte menções ou situações oficiais do SIGAA-UnB para MencaoUnB.
+ * Regras: Passou se menção >= MM (SS, MS, MM) ou APR/CUMP/DISP/CC;
+ * Trancada/Cancelada -> TR; Matriculado -> MATR; Reprovada -> MI/II/SR.
  */
 export function normalizarMencaoSigaa(tokens: string[]): MencaoUnB | null {
+  let notaEncontrada: MencaoUnB | null = null;
+  let situacaoEncontrada: MencaoUnB | null = null;
+
   for (let i = tokens.length - 1; i >= 0; i -= 1) {
     const up = stripAccentsUpper(tokens[i]).replace(/[.,;:()]/g, "");
-    if (MENCOES_EXATAS.has(up as MencaoUnB)) {
-      return up as MencaoUnB;
+    if (!up || up === "-" || up === "--" || up === "---") continue;
+
+    if (up === "TRANC" || up === "TRANCADO" || up === "TRANCADA" || up === "TR") {
+      situacaoEncontrada = "TR";
+      break;
     }
-    if (up === "APROVADO" || up === "APROVADA") return "APR";
-    if (up === "CUMPRIU" || up === "CUMPRIDA") return "CUMP";
-    if (up === "DISPENSADO" || up === "DISPENSADA") return "DISP";
-    if (up === "MATRICULADO" || up === "MATRICULADA") return "MATR";
-    if (up === "TRANCADO" || up === "TRANCADA" || up === "TRANC") return "TR";
-    if (up === "REPROVADO" || up === "REPROVADA" || up === "REPR") return "MI";
+    if (up === "CANC" || up === "CANCELADO" || up === "CANCELADA") {
+      situacaoEncontrada = "TR";
+      break;
+    }
+    if (up === "MATR" || up === "MATRICULADO" || up === "MATRICULADA") {
+      situacaoEncontrada = "MATR";
+      break;
+    }
+    if (up === "REP" || up === "REPF" || up === "REPMF" || up === "REPROVADO" || up === "REPROVADA" || up === "REPR") {
+      situacaoEncontrada = situacaoEncontrada ?? "MI";
+    }
+    if (up === "APR" || up === "APROVADO" || up === "APROVADA") {
+      situacaoEncontrada = situacaoEncontrada ?? "APR";
+    }
+    if (up === "CUMP" || up === "CUMPRIU" || up === "CUMPRIDA") {
+      situacaoEncontrada = situacaoEncontrada ?? "CUMP";
+    }
+    if (up === "DISP" || up === "DISPENSADO" || up === "DISPENSADA") {
+      situacaoEncontrada = situacaoEncontrada ?? "DISP";
+    }
+    if (up === "CC") {
+      situacaoEncontrada = situacaoEncontrada ?? "CC";
+    }
+
+    if (MENCOES_APROVADAS_EXATAS.has(up as MencaoUnB) || MENCOES_REPROVADAS_EXATAS.has(up as MencaoUnB)) {
+      if (!["APR", "CUMP", "DISP", "CC"].includes(up)) {
+        notaEncontrada = notaEncontrada ?? (up as MencaoUnB);
+      }
+    }
+  }
+
+  if (situacaoEncontrada === "TR" || situacaoEncontrada === "MATR") {
+    return situacaoEncontrada;
+  }
+  if (notaEncontrada) {
+    return notaEncontrada;
+  }
+  if (situacaoEncontrada) {
+    return situacaoEncontrada;
   }
 
   const linhaCompleta = stripAccentsUpper(tokens.join(" "));
   if (linhaCompleta.includes("CREDITO CONCEDIDO")) return "CC";
-  if (linhaCompleta.includes("MATRICULADO")) return "MATR";
   if (linhaCompleta.includes("TRANCAMENTO") || linhaCompleta.includes("TRANCADO")) return "TR";
+  if (linhaCompleta.includes("MATRICULADO")) return "MATR";
   if (linhaCompleta.includes("DISPENSAD")) return "DISP";
   if (linhaCompleta.includes("APROVAD")) return "APR";
   if (linhaCompleta.includes("CUMPRIU")) return "CUMP";
   if (linhaCompleta.includes("REPROVAD")) return "MI";
   return null;
+}
+
+function mapearMarcadorCategoria(
+  marcador: string | undefined,
+  codigo: string,
+  matrizReferencia?: MatrizCurricular | null
+): DisciplinaNoSemestre["categoriaAlvo"] {
+  const discMatriz = matrizReferencia?.disciplinas[codigo];
+  if (discMatriz) {
+    if (discMatriz.isExtensao) return "EXTENSAO";
+    if (discMatriz.natureza === "OPTATIVA") return "OPTATIVA";
+    if (discMatriz.natureza === "OBRIGATORIA") return "OBRIGATORIA";
+  }
+
+  if (marcador === "*" || marcador === "&" || marcador === "§") {
+    return "OPTATIVA";
+  }
+  if (marcador === "#") {
+    return "MODULO_LIVRE";
+  }
+  return undefined;
+}
+
+function ehLinhaDocente(texto: string): boolean {
+  const limpo = texto.trim();
+  if (!limpo) return false;
+  if (DOCENTE_RE.test(limpo)) return true;
+  // Linha típica de docente no histórico SIGAA: "Dra. NOME SOBRENOME (60h)" ou "(0h)"
+  if (/\(\d{1,3}h\)/i.test(limpo) && /(?:Dr\.|Dra\.|MSc\.|Esp\.|Prof\.)/i.test(limpo)) {
+    return true;
+  }
+  return false;
+}
+
+function ehInicioSecaoFimTabelaHistorico(normUpper: string): boolean {
+  return (
+    normUpper === "LEGENDA" ||
+    normUpper.startsWith("LEGENDA ") ||
+    normUpper.includes("CARGA HORARIA INTEGRALIZADA/PENDENTE") ||
+    normUpper.includes("COMPONENTES CURRICULARES OBRIGATORIOS PENDENTES") ||
+    normUpper.includes("ATIVIDADES COMPLEMENTARES") ||
+    normUpper.includes("ATIVIDADES AUTONOMAS") ||
+    normUpper.includes("COMPONENTES CURRICULARES COMPLEMENTARES") ||
+    normUpper.includes("OBSERVACOES:") ||
+    normUpper.includes("EQUIVALENCIAS")
+  );
+}
+
+function ehCabecalhoOuRuidoSigaa(linha: string): boolean {
+  const norm = stripAccentsUpper(linha);
+  return (
+    norm.startsWith("UNIVERSIDADE DE BRASILIA") ||
+    norm.startsWith("SIGAA") ||
+    norm.startsWith("DEG -") ||
+    norm.startsWith("SAA -") ||
+    norm.startsWith("CAMPUS DARCY RIBEIRO") ||
+    norm.startsWith("CREDENCIADA CONFORME") ||
+    norm.startsWith("NA SECAO 01") ||
+    norm.startsWith("ANO/PERIODO") ||
+    norm.startsWith("LETIVO COMPONENTE CURRICULAR") ||
+    norm.startsWith("COMPONENTE CURRICULAR CH") ||
+    norm.startsWith("PAGINA ") ||
+    norm.startsWith("EMITIDO EM") ||
+    norm.startsWith("PARA VERIFICAR A AUTENTICIDADE") ||
+    norm.startsWith("E O CODIGO DE VERIFICACAO") ||
+    norm.startsWith("CODIGO DO COMPONENTE")
+  );
 }
 
 function inferirTipoAtividadeExtra(texto: string): {
@@ -135,35 +244,17 @@ function inferirTipoAtividadeExtra(texto: string): {
   return { tipo: "COMPLEMENTAR", incideEm: "COMPLEMENTAR" };
 }
 
-function ehCabecalhoOuRuidoSigaa(linha: string): boolean {
-  const norm = stripAccentsUpper(linha);
-  return (
-    norm.startsWith("UNIVERSIDADE DE BRASILIA") ||
-    norm.startsWith("SIGAA") ||
-    norm.startsWith("ANO/PERIODO") ||
-    norm.startsWith("COMPONENTES CURRICULARES") ||
-    norm.startsWith("COMPONENTE CURRICULAR") ||
-    norm.startsWith("LEGENDA") ||
-    norm.startsWith("PAGINA ") ||
-    norm.startsWith("EMITIDO EM") ||
-    norm.startsWith("PARA VERIFICAR A AUTENTICIDADE") ||
-    norm.startsWith("CODIGO DO COMPONENTE")
-  );
-}
-
 function extrairCargaHorariaLinha(
   linha: string,
   codigo: string,
   matrizReferencia?: MatrizCurricular | null
 ): { cargaHoraria: number; creditos: number } {
-  // Procura padrões explícitos como "60h" ou "90 h"
   const chExplicita = linha.match(/\b(\d{2,3})\s*h\b/i);
   if (chExplicita) {
     const ch = Number(chExplicita[1]);
     return { cargaHoraria: ch, creditos: Math.max(0, Math.round(ch / 15)) };
   }
 
-  // No histórico do SIGAA a CH costuma ser um múltiplo de 15 (30, 45, 60, 75, 90, 120...) antes da frequência/menção
   const tokens = linha.split(/\s+/);
   for (let i = tokens.length - 1; i >= 0; i -= 1) {
     const m = tokens[i].match(/^(\d{2,3})$/);
@@ -187,9 +278,10 @@ function extrairCargaHorariaLinha(
 }
 
 function extrairTurma(linha: string, codigo: string): string | undefined {
-  // Turma típica aparece logo após o nome ou antes da CH/horário como 2 dígitos (01, 02, A, B)
   const aposCodigo = linha.split(codigo)[1] ?? "";
-  const m = aposCodigo.match(/\b(?:TURMA\s+)?(\d{2})\b(?=\s+(?:\d{2,3}h?|\d{2,6}[MTN]|\d{1,3}(?:,\d+)?%|[A-Z]{2,4}\b))/i);
+  const m = aposCodigo.match(
+    /\b(?:TURMA\s+)?(\d{2})\b(?=\s+(?:\d{2,3}h?|\d{2,6}[MTN]|\d{1,3}(?:[.,]\d+)?%?|--\b|[A-Z]{2,5}\b))/i
+  );
   return m ? m[1] : undefined;
 }
 
@@ -204,12 +296,11 @@ function limparNomeDisciplina(
       parte = parte.replace(new RegExp(`\\b${bloco}\\b`, "gi"), " ");
     }
   }
-  // Remove colunas finais típicas: turma, CH, frequência, nota/menção
   parte = parte
     .replace(/\b\d{1,3}(?:[.,]\d+)?\s*%\b/g, " ")
     .replace(/\b\d{2,3}\s*h\b/gi, " ")
     .replace(
-      /\b(?:SS|MS|MM|MI|II|SR|TR|CC|DISP|APR|CUMP|MATR|APROVADO|CUMPRIU|MATRICULADO|TRANCADO|DISPENSADO|REPROVADO)\b.*$/i,
+      /\b(?:SS|MS|MM|MI|II|SR|TRANC|TR|CANC|REP|REPF|REPMF|CC|DISP|APR|CUMP|MATR|APROVADO|CUMPRIU|MATRICULADO|TRANCADO|DISPENSADO|REPROVADO)\b.*$/i,
       ""
     )
     .replace(/\s+\d{2,3}(?:\s+\d{1,3})*\s*$/, "")
@@ -219,6 +310,384 @@ function limparNomeDisciplina(
 
   return parte;
 }
+
+function extrairCampoCabecalhoPorTokens(
+  tokens: TokenPdf[],
+  labelRegex: RegExp
+): string | null {
+  const labelToken = tokens.find((t) => labelRegex.test(t.text));
+  if (!labelToken) return null;
+
+  const mesmosY = tokens
+    .filter(
+      (t) =>
+        t !== labelToken &&
+        Math.abs(t.y - labelToken.y) <= 8 &&
+        t.x > labelToken.x + 2
+    )
+    .sort((a, b) => a.x - b.x);
+
+  if (mesmosY.length === 0) return null;
+
+  // Corta caso encontre outro rótulo na mesma linha (ex.: "Status:", "Perfil Inicial:")
+  const partes: string[] = [];
+  for (const t of mesmosY) {
+    if (
+      /^(?:Status|Turno|Modalidade|Grau|Perfil\s+Inicial|Prazo|Forma\s+de\s+Ingresso):/i.test(
+        t.text
+      )
+    ) {
+      break;
+    }
+    partes.push(t.text);
+  }
+  const valor = partes.join(" ").replace(/\s+/g, " ").trim();
+  return valor || null;
+}
+
+function extrairMetadadosCabecalho(
+  linhas: string[],
+  tokensPagina1?: TokenPdf[]
+): {
+  cursoDetectado: string | null;
+  matrizDetectada: string | null;
+  periodoCabecalho: string | null;
+} {
+  let cursoDetectado: string | null = null;
+  let matrizDetectada: string | null = null;
+  let periodoCabecalho: string | null = null;
+
+  if (tokensPagina1 && tokensPagina1.length > 0) {
+    cursoDetectado = extrairCampoCabecalhoPorTokens(tokensPagina1, /^Curso:$/i);
+    const currBruto = extrairCampoCabecalhoPorTokens(
+      tokensPagina1,
+      /^(?:Curr[ií]culo|Estrutura\s+Curricular|Matriz\s+Curricular):$/i
+    );
+    if (currBruto) {
+      const m = currBruto.match(/([A-Z0-9]+\/[0-9-]+)/i);
+      matrizDetectada = m ? m[1] : currBruto.split(/\s+/)[0];
+    }
+    const perBruto = extrairCampoCabecalhoPorTokens(
+      tokensPagina1,
+      /^Per[ií]odo\s+Letivo(?:\s+Atual)?:$/i
+    );
+    if (perBruto) {
+      const m = perBruto.match(/(\d{4}[./][0-4])/);
+      if (m) periodoCabecalho = normalizarPeriodo(m[1]);
+    }
+  }
+
+  for (const linha of linhas.slice(0, 50)) {
+    if (!cursoDetectado) {
+      const mCurso = linha.match(
+        /(?:^|\b)Curso:\s*([^|]+?)(?:\s+(?:Status|Turno|Modalidade|Grau):|$)/i
+      );
+      if (mCurso && mCurso[1].trim() && mCurso[1].trim() !== "-") {
+        cursoDetectado = mCurso[1].trim();
+      }
+    }
+    if (!matrizDetectada) {
+      const mMatriz = linha.match(
+        /(?:Curr[ií]culo|Estrutura Curricular|Matriz Curricular):\s*([A-Z0-9./-]+)/i
+      );
+      if (mMatriz) {
+        matrizDetectada = mMatriz[1].trim();
+      } else {
+        const mLinhaSolta = linha.match(/^([A-Z0-9]+\/[0-9-]+)\s*-\s*\d{4}\.\d$/i);
+        if (mLinhaSolta) {
+          matrizDetectada = mLinhaSolta[1].trim();
+        }
+      }
+    }
+    if (!periodoCabecalho) {
+      const mPeriodo = linha.match(
+        /Per[ií]odo\s+Letivo(?:\s+Atual)?:\s*(\d{4}[./][0-4])/i
+      );
+      if (mPeriodo) {
+        periodoCabecalho = normalizarPeriodo(mPeriodo[1]);
+      }
+    }
+  }
+
+  return { cursoDetectado, matrizDetectada, periodoCabecalho };
+}
+
+/**
+ * Parser geométrico principal para arquivos PDF do SIGAA-UnB (Histórico Escolar e Atestado).
+ * Agrupa células usando âncoras de período e bandas verticais, evitando mistura com docentes,
+ * ENADE e a seção final de Obrigatórias Pendentes.
+ */
+export function parsePaginasSigaa(
+  paginas: PaginaPdf[],
+  matrizReferencia?: MatrizCurricular | null
+): ResultadoParsePdf {
+  if (paginas.length === 0) {
+    return parseLinhasSigaa([], matrizReferencia);
+  }
+
+  const todasLinhas = paginas.flatMap((p) => agruparTokensEmLinhas(p.tokens));
+  const textoCompleto = stripAccentsUpper(todasLinhas.join("\n"));
+
+  let tipoDocumento: TipoDocumentoSigaa = "DESCONHECIDO";
+  if (textoCompleto.includes("ATESTADO DE MATRICULA")) {
+    tipoDocumento = "ATESTADO_MATRICULA";
+  } else if (textoCompleto.includes("HISTORICO ESCOLAR")) {
+    tipoDocumento = "HISTORICO";
+  }
+
+  // Para Atestado de Matrícula, o parser por linhas já funciona com alta precisão
+  if (tipoDocumento === "ATESTADO_MATRICULA") {
+    return parseLinhasSigaa(todasLinhas, matrizReferencia);
+  }
+
+  const { cursoDetectado, matrizDetectada, periodoCabecalho } =
+    extrairMetadadosCabecalho(todasLinhas, paginas[0]?.tokens);
+
+  const disciplinas: DisciplinaExtraidaPdf[] = [];
+  const avisos: string[] = [];
+  let seqDisc = 1;
+  let dentroDaTabelaCursados = false;
+  let encerrouTabelaCursados = false;
+
+  for (const pagina of paginas) {
+    if (encerrouTabelaCursados) break;
+
+    const linhasPagina = agruparTokensEmLinhas(pagina.tokens);
+
+    // Determina limite Y superior (abaixo de "Componentes Curriculares Cursados/Cursando" ou cabeçalho)
+    let yInicioTabela = Infinity;
+    let yFimTabela = -Infinity;
+
+    // Agrupa tokens por linha aproximada para detectar limites da tabela na página
+    const linhasComY = new Map<number, string>();
+    for (const tok of pagina.tokens) {
+      const yKey = Math.round(tok.y / 3) * 3;
+      const atual = linhasComY.get(yKey);
+      linhasComY.set(yKey, atual ? `${atual} ${tok.text}` : tok.text);
+    }
+
+    const ysOrdenados = Array.from(linhasComY.keys()).sort((a, b) => b - a);
+    for (const yKey of ysOrdenados) {
+      const textoLinha = linhasComY.get(yKey) ?? "";
+      const normLinha = stripAccentsUpper(textoLinha);
+
+      if (
+        normLinha.includes("COMPONENTES CURRICULARES CURSADOS") ||
+        normLinha.includes("COMPONENTE CURRICULAR CH")
+      ) {
+        dentroDaTabelaCursados = true;
+        yInicioTabela = Math.min(yInicioTabela, yKey - 2);
+        continue;
+      }
+
+      if (dentroDaTabelaCursados && ehInicioSecaoFimTabelaHistorico(normLinha)) {
+        yFimTabela = Math.max(yFimTabela, yKey + 2);
+        encerrouTabelaCursados = true;
+        break;
+      }
+    }
+
+    if (!dentroDaTabelaCursados && pagina.pagina === 1) {
+      // Fallback caso o título da tabela tenha quebrado diferente
+      if (linhasPagina.some((l) => PERIOD_ROW_HINT.test(l))) {
+        dentroDaTabelaCursados = true;
+      } else {
+        continue;
+      }
+    }
+
+    if (!dentroDaTabelaCursados) continue;
+
+    // Coleta tokens úteis dentro da região da tabela desta página
+    const tokensTabela = pagina.tokens.filter(
+      (t) => t.y < yInicioTabela && t.y > yFimTabela && !ehCabecalhoOuRuidoSigaa(t.text)
+    );
+    if (tokensTabela.length === 0) continue;
+
+    // Identifica coluna "CH" no cabeçalho da tabela para delimitar exatamente onde termina o nome da disciplina
+    const chHeaderToken = pagina.tokens.find(
+      (t) => t.text.trim().toUpperCase() === "CH" && t.y >= yInicioTabela - 5 && t.y <= yInicioTabela + 25
+    );
+    const xChHeaderLimite = chHeaderToken ? chHeaderToken.x - 8 : null;
+
+    // Identifica âncoras de período na coluna esquerda (menor X dentre tokens de período)
+    const candidatosPeriodo = tokensTabela.filter((t) => PERIODO_ANCHOR_RE.test(t.text.trim()));
+    if (candidatosPeriodo.length === 0) continue;
+
+    const minXPeriodo = Math.min(...candidatosPeriodo.map((t) => t.x));
+    const ancoras = candidatosPeriodo
+      .filter((t) => t.x <= minXPeriodo + 25)
+      .sort((a, b) => b.y - a.y);
+
+    if (ancoras.length === 0) continue;
+
+    for (let k = 0; k < ancoras.length; k += 1) {
+      const ancora = ancoras[k];
+      const ySup =
+        k === 0
+          ? Math.min(yInicioTabela, ancora.y + 24)
+          : (ancoras[k - 1].y + ancora.y) / 2;
+      const yInf =
+        k === ancoras.length - 1
+          ? Math.max(yFimTabela, ancora.y - 24)
+          : (ancora.y + ancoras[k + 1].y) / 2;
+
+      const tokensLinha = tokensTabela.filter(
+        (t) => t.y <= ySup && t.y > yInf && t !== ancora
+      );
+      if (tokensLinha.length === 0) continue;
+
+      // Ignora linha do ENADE
+      if (
+        tokensLinha.some(
+          (t) =>
+            t.text.trim().toUpperCase() === "ENADE" ||
+            stripAccentsUpper(t.text).includes("INGRESSANTE REGULAR")
+        )
+      ) {
+        continue;
+      }
+
+      // Localiza código da disciplina na faixa central da âncora (|y - ancora.y| <= 10)
+      const tokensCentro = tokensLinha
+        .filter((t) => Math.abs(t.y - ancora.y) <= 10)
+        .sort((a, b) => a.x - b.x);
+
+      let codigoToken = tokensCentro.find((t) => CODIGO_DISCIPLINA_RE.test(t.text));
+      if (!codigoToken) {
+        codigoToken = tokensLinha.find((t) => CODIGO_DISCIPLINA_RE.test(t.text));
+      }
+      if (!codigoToken) continue;
+
+      const codMatch = codigoToken.text.match(CODIGO_DISCIPLINA_RE);
+      if (!codMatch) continue;
+      const codigo = codMatch[1].toUpperCase();
+
+      // Marcador opcional (*, #, e, &, @, §, %) entre o período e o código
+      const marcadorToken = tokensCentro.find(
+        (t) =>
+          t.x > ancora.x &&
+          t.x < codigoToken!.x &&
+          /^[*e&#@§%]$/.test(t.text.trim())
+      );
+      const marcador = marcadorToken?.text.trim();
+
+      // Localiza coluna CH (à direita do código) para separar o nome da disciplina das colunas numéricas/situação
+      const candidatosDireita = tokensCentro.filter((t) => t.x > codigoToken!.x + 2);
+      const chToken = candidatosDireita.find((t) => {
+        if (xChHeaderLimite !== null && t.x < xChHeaderLimite) return false;
+        const m = t.text.trim().match(/^(\d{1,3})h?$/i);
+        if (!m) return false;
+        const val = Number(m[1]);
+        return val >= 15 && val <= 360 && val % 15 === 0;
+      });
+
+      const xLimiteColunasDireita =
+        xChHeaderLimite ?? (chToken ? chToken.x - 4 : codigoToken.x + 2);
+      const tokensDireita = candidatosDireita.filter(
+        (t) => t.x >= xLimiteColunasDireita
+      );
+      const textoDireita = tokensDireita.map((t) => t.text).join(" ");
+      const mencao = normalizarMencaoSigaa(tokensDireita.map((t) => t.text));
+      if (!mencao) continue;
+
+      // Carga horária (primeiro múltiplo de 15 válido na direita, ou da matriz)
+      let cargaHoraria = 0;
+      let creditos = 0;
+      if (chToken) {
+        const val = Number(chToken.text.trim().match(/^(\d{1,3})/i)![1]);
+        cargaHoraria = val;
+        creditos = Math.round(val / 15);
+      } else {
+        const fallbackCh = extrairCargaHorariaLinha(textoDireita, codigo, matrizReferencia);
+        cargaHoraria = fallbackCh.cargaHoraria;
+        creditos = fallbackCh.creditos;
+      }
+
+      // Turma (segundo número após CH, ex: 06, 01, 14)
+      let turma: string | undefined;
+      let passouCh = false;
+      for (const td of tokensDireita) {
+        const txt = td.text.trim();
+        if (!passouCh && /^\d{2,3}$/.test(txt)) {
+          passouCh = true;
+          continue;
+        }
+        if (passouCh && /^\d{2}$/.test(txt)) {
+          turma = txt;
+          break;
+        }
+      }
+
+      // Nome da disciplina: tokens entre ancora.x e a coluna CH (excluindo código, marcador e linhas de docentes)
+      const tokensNome = tokensLinha.filter(
+        (t) =>
+          t !== codigoToken &&
+          t !== marcadorToken &&
+          t.x > ancora.x + 12 &&
+          t.x < xLimiteColunasDireita &&
+          !/^[*e&#@§%]$/.test(t.text.trim())
+      );
+      const subLinhasNome = agruparTokensEmLinhas(tokensNome, 2.5).filter(
+        (l) => !ehLinhaDocente(l) && !ehCabecalhoOuRuidoSigaa(l)
+      );
+      const nomeExtraido = subLinhasNome.join(" ").replace(/\s+/g, " ").trim();
+      const nome =
+        nomeExtraido || matrizReferencia?.disciplinas[codigo]?.nome || codigo;
+
+      const horarioSigaa = extrairHorariosSigaa(textoDireita);
+      const semestreId = normalizarPeriodo(ancora.text);
+      const categoriaAlvo = mapearMarcadorCategoria(marcador, codigo, matrizReferencia);
+
+      const jaExiste = disciplinas.some(
+        (d) => d.semestreId === semestreId && d.codigo === codigo && d.mencao === mencao
+      );
+      if (jaExiste) continue;
+
+      disciplinas.push({
+        idTemp: `pdf_disc_${seqDisc++}`,
+        semestreId,
+        codigo,
+        nome,
+        creditos,
+        cargaHoraria,
+        mencao,
+        turma,
+        horarioSigaa: horarioSigaa || undefined,
+        categoriaAlvo,
+        selecionada: true,
+      });
+    }
+  }
+
+  // Caso o documento tenha formato atípico e o parser geométrico não tenha capturado nada,
+  // faz fallback para o parser textual por linhas.
+  if (disciplinas.length === 0) {
+    return parseLinhasSigaa(todasLinhas, matrizReferencia);
+  }
+
+  if (tipoDocumento === "DESCONHECIDO") {
+    tipoDocumento = "HISTORICO";
+  }
+
+  if (!disciplinas.some((d) => Boolean(d.horarioSigaa))) {
+    avisos.push(
+      "O Histórico Escolar do SIGAA normalmente não inclui horários semanais das turmas. Caso queira importar os horários atuais, anexe também o Atestado de Matrícula ou preencha na tabela."
+    );
+  }
+
+  return {
+    tipoDocumento,
+    cursoDetectado,
+    matrizDetectada,
+    periodoCabecalho,
+    disciplinas,
+    atividadesExtras: [],
+    avisos,
+  };
+}
+
+const PERIOD_ROW_HINT = /^(?:[*e&#@§%]\s*)?\d{4}\.[0-4]\b.*\b[A-Z]{2,6}\d{3,5}\b/;
 
 /**
  * Faz parsing de linhas textuais extraídas de um Histórico Escolar ou Atestado de Matrícula do SIGAA-UnB.
@@ -237,38 +706,22 @@ export function parseLinhasSigaa(
     tipoDocumento = "HISTORICO";
   }
 
-  let cursoDetectado: string | null = null;
-  let matrizDetectada: string | null = null;
-  let periodoCabecalho: string | null = null;
-
-  for (const linha of linhas.slice(0, 45)) {
-    const mCurso = linha.match(/(?:^|\b)Curso:\s*([^|]+?)(?:\s+(?:Status|Turno|Modalidade|Grau):|$)/i);
-    if (mCurso && !cursoDetectado) {
-      cursoDetectado = mCurso[1].trim();
-    }
-    const mMatriz = linha.match(
-      /(?:Curr[ií]culo|Estrutura Curricular|Matriz Curricular):\s*([A-Z0-9./-]+)/i
-    );
-    if (mMatriz && !matrizDetectada) {
-      matrizDetectada = mMatriz[1].trim();
-    }
-    const mPeriodo = linha.match(/Per[ií]odo\s+Letivo(?:\s+Atual)?:\s*(\d{4}[./][0-4])/i);
-    if (mPeriodo && !periodoCabecalho) {
-      periodoCabecalho = normalizarPeriodo(mPeriodo[1]);
-    }
-  }
+  const { cursoDetectado, matrizDetectada, periodoCabecalho } =
+    extrairMetadadosCabecalho(linhas);
 
   const disciplinas: DisciplinaExtraidaPdf[] = [];
   const atividadesExtras: AtividadeExtraidaPdf[] = [];
   const avisos: string[] = [];
 
   let emSecaoAtividades = false;
+  let encerrouTabelaPrincipal = false;
   let seqDisc = 1;
   let seqExtra = 1;
 
   for (let i = 0; i < linhas.length; i += 1) {
     const linha = linhas[i];
     const norm = stripAccentsUpper(linha);
+
     if (
       norm.includes("ATIVIDADES COMPLEMENTARES") ||
       norm.includes("ATIVIDADES AUTONOMAS") ||
@@ -276,27 +729,46 @@ export function parseLinhasSigaa(
       norm.includes("COMPONENTES CURRICULARES COMPLEMENTARES")
     ) {
       emSecaoAtividades = true;
-      continue;
-    }
-
-    if (ehCabecalhoOuRuidoSigaa(linha)) {
+      encerrouTabelaPrincipal = true;
       continue;
     }
 
     if (
-      emSecaoAtividades &&
-      (norm.includes("EQUIVALENCIAS") ||
-        norm.includes("OBSERVACOES") ||
-        norm.includes("INDICE DE RENDIMENTO"))
+      tipoDocumento !== "ATESTADO_MATRICULA" &&
+      (norm.includes("COMPONENTES CURRICULARES OBRIGATORIOS PENDENTES") ||
+        norm.includes("CARGA HORARIA INTEGRALIZADA/PENDENTE"))
+    ) {
+      encerrouTabelaPrincipal = true;
+      emSecaoAtividades = false;
+      continue;
+    }
+
+    if (
+      norm === "LEGENDA" ||
+      norm.startsWith("LEGENDA ") ||
+      norm.includes("OBSERVACOES:")
     ) {
       emSecaoAtividades = false;
+      if (disciplinas.length > 0 && tipoDocumento !== "ATESTADO_MATRICULA") {
+        encerrouTabelaPrincipal = true;
+      }
+      continue;
+    }
+
+    if (ehCabecalhoOuRuidoSigaa(linha) || ehLinhaDocente(linha)) {
+      continue;
+    }
+
+    if (
+      norm.includes("ENADE") ||
+      norm.includes("INGRESSANTE REGULAR NAO HABILITADO")
+    ) {
       continue;
     }
 
     const semMatch = linha.match(SEMESTRE_INICIO_RE);
     const codMatch = linha.match(CODIGO_DISCIPLINA_RE);
 
-    // Captura de atividades extracurriculares (por seção ou palavras-chave explícitas sem código regular)
     const palavraExtra =
       norm.includes("MONITORIA") ||
       norm.includes("TUTORIA") ||
@@ -336,8 +808,11 @@ export function parseLinhasSigaa(
       }
     }
 
+    if (encerrouTabelaPrincipal && tipoDocumento !== "ATESTADO_MATRICULA") {
+      continue;
+    }
+
     if (!codMatch) {
-      // Se a linha anterior foi uma disciplina e esta linha parece continuação de nome sem menção própria
       if (
         disciplinas.length > 0 &&
         !semMatch &&
@@ -364,14 +839,21 @@ export function parseLinhasSigaa(
     let linhaCompleta = linha;
     let mencao = normalizarMencaoSigaa(linha.split(/\s+/));
 
-    // Trata quebra de linha no SIGAA quando nome longo e/ou menção ficam nas linhas seguintes
     if (!mencao) {
       let avanco = 0;
       let acumulado = linha;
       for (let j = i + 1; j < Math.min(i + 4, linhas.length); j += 1) {
         const prox = linhas[j];
-        if (prox.match(CODIGO_DISCIPLINA_RE) || prox.match(SEMESTRE_INICIO_RE)) {
+        if (
+          prox.match(CODIGO_DISCIPLINA_RE) ||
+          prox.match(SEMESTRE_INICIO_RE) ||
+          ehInicioSecaoFimTabelaHistorico(stripAccentsUpper(prox))
+        ) {
           break;
+        }
+        if (ehLinhaDocente(prox)) {
+          avanco += 1;
+          continue;
         }
         acumulado = `${acumulado} ${prox}`;
         avanco += 1;
@@ -397,6 +879,9 @@ export function parseLinhasSigaa(
       }
     }
 
+    const marcadorMatch = linhaCompleta.match(/([*e&#@§%])\s+[A-Z]{2,6}\d{3,5}/);
+    const marcador = marcadorMatch?.[1];
+
     const semestreId = semMatch
       ? normalizarPeriodo(semMatch[1])
       : periodoCabecalho ?? "2026.1";
@@ -412,7 +897,6 @@ export function parseLinhasSigaa(
       matrizReferencia?.disciplinas[codigo]?.nome ||
       codigo;
 
-    // Evita duplicação exata no mesmo semestre e menção
     const jaExiste = disciplinas.some(
       (d) => d.semestreId === semestreId && d.codigo === codigo && d.mencao === mencao
     );
@@ -430,6 +914,7 @@ export function parseLinhasSigaa(
       mencao,
       turma,
       horarioSigaa: horarioSigaa || undefined,
+      categoriaAlvo: mapearMarcadorCategoria(marcador, codigo, matrizReferencia),
       selecionada: true,
     });
   }
@@ -445,7 +930,7 @@ export function parseLinhasSigaa(
     );
   } else if (!disciplinas.some((d) => Boolean(d.horarioSigaa))) {
     avisos.push(
-      "O Histórico Escolar do SIGAA normalmente não imprime os horários semanais das turmas. Se quiser importar os horários atuais, anexe também o Atestado de Matrícula ou preencha na tabela abaixo."
+      "O Histórico Escolar do SIGAA normalmente não imprime os horários semanais das turmas. Se quiser importar os horários atuais, anexe também o Atestado de Matrícula ou preencha na tabela."
     );
   }
 
@@ -538,7 +1023,7 @@ export function mesclarResultadosPdf(resultados: ResultadoParsePdf[]): Resultado
 
   if (disciplinasMescladas.some((d) => Boolean(d.horarioSigaa))) {
     for (const aviso of Array.from(avisos)) {
-      if (aviso.includes("normalmente não imprime os horários")) {
+      if (aviso.includes("normalmente não")) {
         avisos.delete(aviso);
       }
     }
@@ -556,30 +1041,56 @@ export function mesclarResultadosPdf(resultados: ResultadoParsePdf[]): Resultado
 }
 
 /**
- * Tenta localizar o curso correspondente no catálogo da UnB a partir do texto do cabeçalho.
+ * Tenta localizar o curso correspondente no catálogo da UnB,
+ * priorizando o código exato da matriz curricular detectada e depois nome/grau/turno.
  */
 export function sugerirCursoNoCatalogo(
   cursoDetectado: string | null,
-  cursos: CursoResumo[]
+  cursos: CursoResumo[],
+  matrizDetectada?: string | null
 ): CursoResumo | null {
+  if (matrizDetectada) {
+    const matrizNorm = matrizDetectada.trim().toUpperCase();
+    const porMatriz = cursos.find(
+      (c) =>
+        c.possuiDados &&
+        c.matrizes.some((m) => m.codigoMatriz.toUpperCase() === matrizNorm)
+    );
+    if (porMatriz) {
+      return porMatriz;
+    }
+  }
+
   if (!cursoDetectado) {
     return null;
   }
+
   const normDetectado = stripAccentsUpper(cursoDetectado);
+  // Remove sufixo de departamento após '/' (ex.: "MATEMÁTICA/MAT - BACHARELADO - DIURNO")
+  const parteNome = stripAccentsUpper(cursoDetectado.split("/")[0].split(" - ")[0]);
 
   const candidatos = cursos.filter((c) => {
     const normNome = stripAccentsUpper(c.nome);
-    return normDetectado.includes(normNome) || normNome.includes(normDetectado);
+    return (
+      normNome === parteNome ||
+      normDetectado.includes(normNome) ||
+      normNome.includes(parteNome)
+    );
   });
 
   if (candidatos.length === 0) {
     return null;
   }
 
-  // Prioriza cursos que já possuem matriz extraída e turno correspondente no texto detectado
-  return (
-    candidatos.find((c) => c.possuiDados && normDetectado.includes(stripAccentsUpper(c.turno))) ??
-    candidatos.find((c) => c.possuiDados) ??
-    candidatos[0]
-  );
+  const pontuar = (c: CursoResumo): number => {
+    let score = 0;
+    const normNome = stripAccentsUpper(c.nome);
+    if (c.possuiDados) score += 100;
+    if (normNome === parteNome) score += 40;
+    if (normDetectado.includes(stripAccentsUpper(c.grau))) score += 25;
+    if (normDetectado.includes(stripAccentsUpper(c.turno))) score += 20;
+    return score;
+  };
+
+  return [...candidatos].sort((a, b) => pontuar(b) - pontuar(a))[0];
 }
