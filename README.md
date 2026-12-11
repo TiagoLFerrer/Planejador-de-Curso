@@ -1,67 +1,51 @@
-# Planejador de Curso — UnB
+# Planejador de Curso (UnB)
 
-Aplicação web open-source e **100% client-side** (hospedada no GitHub Pages) para planejar a integralização curricular, visualizar o fluxograma desde o 1º semestre, calcular a trajetória ótima restante e montar a grade horária de qualquer curso de graduação da **Universidade de Brasília (UnB)**.
+Ferramenta web para planejar a graduação em qualquer curso da Universidade de Brasília (UnB), rodando direto no navegador em **https://tiagolferrer.github.io/Planejador-de-Curso/**.
 
-- **Acesse online:** https://tiagolferrer.github.io/Planejador-de-Curso/
-- **Documentação técnica e arquitetura:** [INSTRUCOES_PROJETO.md](./INSTRUCOES_PROJETO.md)
+## O que dá para fazer
 
-## Privacidade (*100% no Navegador*)
+- **Escolher qualquer curso e matriz da UnB:** o catálogo traz 156 cursos (433 matrizes curriculares) coletados das páginas públicas do SIGAA, com pré-requisitos, correquisitos e equivalências.
+- **Importar o histórico escolar em PDF:** lê o Histórico Escolar (e opcionalmente o Atestado de Matrícula) do SIGAA para preencher semestres cursados, aprovações (`>= MM`), reprovações, matérias em curso e trancamentos (que ficam acinzentados e fora das contas).
+- **Visualizar o fluxograma desde o 1º semestre:** edite períodos passados e futuros, veja alertas de pré-requisitos fora de ordem e clique em qualquer matéria para destacar o que ela exige e o que ela destrava.
+- **Omitir extensão e estágios:** esconda práticas de extensão e estágios supervisionados do fluxograma e do cálculo de trajetória quando quiser focar só nas disciplinas regulares.
+- **Contabilizar créditos extras:** lance monitorias, tutorias, PIBIC, PET, empresa júnior e outras atividades extracurriculares abatendo das categorias do curso.
+- **Calcular a trajetória restante:** gera os próximos semestres pelo caminho crítico (menor tempo até formar ou carga equilibrada entre períodos) e permite simular o impacto de trancar ou reprovar matérias atuais.
+- **Pesquisar optativas de toda a UnB:** busca unificada entre ~8,5 mil optativas de todos os cursos — optativas de outros cursos entram automaticamente como módulo livre.
+- **Montar a grade do próximo semestre:** consulta turmas ofertadas via [Sua Grade UnB](https://github.com/unb-mds/2023-2-SuaGradeUnB) (com fallback estático local), filtra pelo que você já tem pré-requisito, gera combinações sem choque de horário e exporta para `.ics`.
 
-- O **Histórico Escolar** e o **Atestado de Matrícula** em PDF são lidos localmente via `pdfjs-dist` — seu nome, matrícula e notas nunca saem do dispositivo.
-- Todos os semestres, créditos alternativos e configurações ficam salvos apenas no `localStorage` do seu navegador, com opções de **Exportar JSON**, **Importar JSON** e **Limpar Dados**.
+## Privacidade
 
-## Funcionalidades
+Todo o site é estático. A leitura dos PDFs acontece localmente no seu navegador (`pdfjs-dist`) e os dados do seu plano ficam salvos apenas no `localStorage`, com opção de exportar/importar backup em JSON ou apagar tudo a qualquer momento.
 
-1. **Catálogo de Cursos e Matrizes da UnB (`public/data/`)**
-   - Seleção por curso, turno, campus e versão da matriz curricular, com expressões booleanas de pré-requisitos (`E`, `OU`, carga horária mínima), correquisitos e equivalências extraídos das páginas públicas do SIGAA-UnB.
-2. **Fluxograma Interativo (do 1º Semestre ao Planejado)**
-   - Colunas cronológicas com adição/remoção/reordenação de semestres, realce em cadeia de pré-requisitos e matérias destravadas, alertas de pré-requisitos fora de ordem e suporte a omissão de **Práticas de Extensão** e **Estágios Supervisionados**.
-3. **Analisador Local de PDF (SIGAA-UnB)**
-   - Extração de semestres, códigos, créditos, menções (`SS`, `MS`, `MM`, `MI`, `II`, `SR`, `TR`, `CC`, `DISP`, `APR`, `CUMP`, `MATR`), atividades complementares e horários (`24M34`, etc.), com tela de revisão antes de aplicar e mesclagem entre Histórico + Atestado de Matrícula.
-4. **Motor de Trajetória Ótima & Simulador "E se...?"**
-   - Escalonamento sobre o grafo curricular com cálculo do **caminho crítico**, modos *Menor tempo de formatura* e *Carga equilibrada*, limites de créditos/matérias, travas manuais e simulação de impacto de reprovações/trancamentos.
-5. **Planejador do Próximo Semestre (`Sua Grade UnB`)**
-   - Integração com a API pública do projeto [Sua Grade UnB](https://github.com/unb-mds/2023-2-SuaGradeUnB) com fallback automático para snapshot estático (`public/data/oferta_fallback.json`), filtro por elegibilidade de pré-requisitos, grade horária semanal visual, gerador de combinações sem conflito e exportação `.ics`.
-6. **Créditos Alternativos, Optativas, Módulo Livre e Simulador de IRA**
-   - Registro de monitorias, tutorias, PIBIC, PET, empresa júnior e extensão; catálogo de optativas e módulo livre; cálculo e simulação de IRA oficial da UnB.
+## Como rodar localmente
 
-## Estrutura do Projeto
+### Interface web (Node.js 20+)
 
-```text
-├── .github/workflows/       # Deploy automático no GitHub Pages e atualização mensal do SIGAA
-├── public/data/             # Catálogo cursos.json, matrizes em cursos/ e oferta_fallback.json
-├── scraper/                 # Scripts Python (apenas stdlib) para SIGAA-UnB e Sua Grade UnB
-├── src/
-│   ├── core/                # Parser PDF, grafo curricular, otimizador, horários SIGAA, .ics, IRA
-│   ├── services/            # Carregamento de catálogo e adaptador Sua Grade UnB
-│   ├── store/               # Estado persistente local (Zustand)
-│   └── components/          # Interface React + Tailwind CSS
-└── tests/                   # Testes unitários Vitest
-```
-
-## Executando Localmente
-
-### Frontend
 ```bash
 npm install
 npm run dev
-npm run typecheck
 npm test
 npm run build
 ```
 
-### Scraper (Python >= 3.10, zero dependências externas)
+### Atualização dos dados (Python 3.10+, sem dependências externas)
+
 ```bash
-# Atualizar todos os cursos e matrizes públicas do SIGAA-UnB
+# Extrai cursos, matrizes e pré-requisitos das páginas públicas do SIGAA-UnB
 python scraper/scrape_unb.py --all --workers 6
 
-# Atualizar snapshot de oferta do Sua Grade UnB
+# Gera o índice global de optativas
+python scraper/build_optativas_index.py
+
+# Atualiza o snapshot estático de oferta de turmas via Sua Grade UnB
 python scraper/scrape_suagrade_fallback.py --max-codes 500 --workers 6
 
-# Rodar testes unitários do scraper
+# Testes do scraper
 python -m unittest discover -s scraper -v
 ```
 
-## Licença
+## Dados e licença
+
+As matrizes curriculares ficam em `public/data/cursos/` e são atualizadas automaticamente via GitHub Actions a partir do SIGAA público; a oferta de turmas usa a API pública do projeto [Sua Grade UnB](https://github.com/unb-mds/2023-2-SuaGradeUnB).
 
 Distribuído sob a licença [MIT](./LICENSE).
