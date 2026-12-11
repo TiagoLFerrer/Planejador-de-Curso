@@ -23,10 +23,41 @@ export interface OfertaSnapshot {
   turmas: TurmaOferta[];
 }
 
+/** Tupla compacta: [codigo, nome, turma, professor, horarioSigaa, local] */
+export type TurmaCompactaTuple = [string, string, string, string, string, string];
+
+export interface OfertaIndexSnapshot {
+  atualizadoEm: string;
+  periodosDisponiveis: string[];
+  periodoPadrao: string;
+  totaisPorPeriodo?: Record<string, number>;
+}
+
+export interface OfertaPeriodoCompacta {
+  atualizadoEm: string;
+  periodo: string;
+  turmas: TurmaCompactaTuple[];
+}
+
 export interface ResultadoOferta {
   turmas: TurmaOferta[];
   origem: "API_SUAGRADE" | "SNAPSHOT_ESTATICO";
   atualizadoEm?: string;
+}
+
+export function expandirTurmasCompactas(
+  rows: TurmaCompactaTuple[],
+  periodo: string
+): TurmaOferta[] {
+  return rows.map(([codigo, nome, turma, professor, horarioSigaa, local]) => ({
+    codigoDisciplina: codigo,
+    nomeDisciplina: nome || codigo,
+    turma: turma || "01",
+    professor: professor || "A definir",
+    horarioSigaa: (horarioSigaa || "").toUpperCase(),
+    local: local || undefined,
+    periodo,
+  }));
 }
 
 /**

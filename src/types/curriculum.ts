@@ -178,6 +178,7 @@ export interface TurmaOferta {
   vagasTotais?: number;
   vagasOcupadas?: number;
   periodo: string;
+  origemPdf?: string;
 }
 
 // ==========================================

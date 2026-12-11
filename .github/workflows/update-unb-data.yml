@@ -48,7 +48,7 @@ jobs:
 
       - name: Update Sua Grade UnB fallback offer snapshot
         continue-on-error: true
-        run: python scraper/scrape_suagrade_fallback.py --max-codes 350
+        run: python scraper/scrape_suagrade_fallback.py --workers 12 --delay 0
 
       - name: Commit updated data
         run: |

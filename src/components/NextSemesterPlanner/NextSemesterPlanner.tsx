@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -6,12 +6,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileUp,
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   Wand2,
+  X,
 } from "lucide-react";
 import { MENCOES_APROVADAS } from "../../core/curriculum/graph";
+import { extrairPaginasDoPdf } from "../../core/pdf/extractLines";
+import {
+  parseOfertaPdf,
+  type CatalogoDisciplinaSimples,
+} from "../../core/pdf/offerPdfParser";
 import {
   disciplinaCumprida,
   formatarExpressao,
@@ -26,9 +34,42 @@ import {
   gerarCombinacoesSemConflito,
   SLOTS_ORDENADOS_UNB,
 } from "../../core/schedule/sigaaTime";
-import { buscarOferta, buscarPeriodosOferta } from "../../services/suagrade/suaGradeClient";
+import { carregarCatalogoOptativas } from "../../services/catalogService";
+import {
+  buscarOferta,
+  buscarPeriodosOferta,
+  carregarTurmasPeriodoSnapshot,
+  filtrarTurmasPorTermo,
+} from "../../services/suagrade/suaGradeClient";
 import { usePlanStore } from "../../store/usePlanStore";
 import type { MatrizCurricular, TurmaOferta } from "../../types/curriculum";
+
+interface OfertaPdfImportada {
+  nomeArquivo: string;
+  periodoDetectado?: string;
+  turmas: TurmaOferta[];
+}
+
+const STORAGE_KEY_OFERTAS_PDF = "unb-grade-planner:ofertas-pdf:v1";
+
+function lerOfertasPdfSalvas(): OfertaPdfImportada[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_OFERTAS_PDF);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as OfertaPdfImportada[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function salvarOfertasPdf(lista: OfertaPdfImportada[]): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_OFERTAS_PDF, JSON.stringify(lista));
+  } catch {
+    // Ignora falha de quota em modo privado
+  }
+}
 
 interface NextSemesterPlannerProps {
   matriz: MatrizCurricular;
@@ -58,14 +99,21 @@ export function NextSemesterPlanner({
     (s) => s.aplicarGradeProximoSemestre
   );
 
-  const [periodos, setPeriodos] = useState<string[]>(["2026.2", "2027.1"]);
-  const [periodo, setPeriodo] = useState<string>("2026.2");
+  const [periodos, setPeriodos] = useState<string[]>(["2027.1", "2026.2"]);
+  const [periodo, setPeriodo] = useState<string>("2027.1");
   const [origem, setOrigem] = useState<"API_SUAGRADE" | "SNAPSHOT_ESTATICO">(
     "SNAPSHOT_ESTATICO"
   );
   const [busca, setBusca] = useState("");
   const [apenasElegiveis, setApenasElegiveis] = useState(true);
   const [apenasObrigatoriasPendentes, setApenasObrigatoriasPendentes] = useState(false);
+  const [apenasPdfsImportados, setApenasPdfsImportados] = useState(false);
+
+  const [ofertasPdf, setOfertasPdf] = useState<OfertaPdfImportada[]>(() =>
+    lerOfertasPdfSalvas()
+  );
+  const [importandoPdf, setImportandoPdf] = useState(false);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const [turmasOferta, setTurmasOferta] = useState<TurmaOferta[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -74,6 +122,10 @@ export function NextSemesterPlanner({
   const [combinacoes, setCombinacoes] = useState<TurmaOferta[][]>([]);
   const [indiceCombinacao, setIndiceCombinacao] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    salvarOfertasPdf(ofertasPdf);
+  }, [ofertasPdf]);
 
   useEffect(() => {
     buscarPeriodosOferta().then((res) => {
@@ -129,9 +181,39 @@ export function NextSemesterPlanner({
     };
   }, [semestres, atividadesExtras, configuracao.considerarEmCursoComoAprovadas, matriz]);
 
-  const disciplinasAgrupadas = useMemo(() => {
-    const mapa = new Map<string, TurmaOferta[]>();
+  const turmasDosPdfsFiltradas = useMemo(() => {
+    const todasPdfs = ofertasPdf.flatMap((arq) => arq.turmas);
+    return filtrarTurmasPorTermo(todasPdfs, busca);
+  }, [ofertasPdf, busca]);
+
+  const turmasCombinadas = useMemo(() => {
+    if (apenasPdfsImportados) {
+      return turmasDosPdfsFiltradas;
+    }
+    const lista: TurmaOferta[] = [];
+    const vistos = new Set<string>();
+
+    // PDFs importados têm prioridade para preservar badge local e horários mais recentes
+    for (const t of turmasDosPdfsFiltradas) {
+      const chave = `${t.codigoDisciplina.toUpperCase()}|${t.turma}|${t.horarioSigaa}`;
+      if (!vistos.has(chave)) {
+        vistos.add(chave);
+        lista.push(t);
+      }
+    }
     for (const t of turmasOferta) {
+      const chave = `${t.codigoDisciplina.toUpperCase()}|${t.turma}|${t.horarioSigaa}`;
+      if (!vistos.has(chave)) {
+        vistos.add(chave);
+        lista.push(t);
+      }
+    }
+    return lista;
+  }, [apenasPdfsImportados, turmasDosPdfsFiltradas, turmasOferta]);
+
+  const { disciplinasAgrupadas, totalOcultasPorFiltro } = useMemo(() => {
+    const mapa = new Map<string, TurmaOferta[]>();
+    for (const t of turmasCombinadas) {
       const cod = t.codigoDisciplina.toUpperCase();
       const lista = mapa.get(cod) ?? [];
       lista.push(t);
@@ -139,6 +221,8 @@ export function NextSemesterPlanner({
     }
 
     const grupos: DisciplinaOfertaAgrupada[] = [];
+    let ocultas = 0;
+
     for (const [codigo, turmas] of mapa.entries()) {
       const discMatriz = matriz.disciplinas[codigo];
       let status: StatusElegibilidade = "EXTERNA";
@@ -159,9 +243,11 @@ export function NextSemesterPlanner({
       }
 
       if (apenasElegiveis && (status === "BLOQUEADA" || status === "JA_CURSADA")) {
+        ocultas += 1;
         continue;
       }
       if (apenasObrigatoriasPendentes && !ehObrigatoriaPendente) {
+        ocultas += 1;
         continue;
       }
 
@@ -176,13 +262,105 @@ export function NextSemesterPlanner({
       });
     }
 
-    return grupos.sort((a, b) => {
+    grupos.sort((a, b) => {
       if (a.ehObrigatoriaPendente !== b.ehObrigatoriaPendente) {
         return a.ehObrigatoriaPendente ? -1 : 1;
       }
       return a.codigo.localeCompare(b.codigo);
     });
-  }, [turmasOferta, matriz, contextoAvaliacao, apenasElegiveis, apenasObrigatoriasPendentes]);
+
+    return { disciplinasAgrupadas: grupos, totalOcultasPorFiltro: ocultas };
+  }, [
+    turmasCombinadas,
+    matriz,
+    contextoAvaliacao,
+    apenasElegiveis,
+    apenasObrigatoriasPendentes,
+  ]);
+
+  const handleImportarPdfs = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    if (files.length === 0) return;
+
+    setImportandoPdf(true);
+    setFeedback(null);
+
+    try {
+      const [optCatalogo, snapPeriodo] = await Promise.all([
+        carregarCatalogoOptativas().catch(() => null),
+        carregarTurmasPeriodoSnapshot(periodo).catch(() => ({ turmas: [], atualizadoEm: "" })),
+      ]);
+
+      const catalogoMap = new Map<string, CatalogoDisciplinaSimples>();
+      for (const item of optCatalogo?.optativas ?? []) {
+        catalogoMap.set(item.codigo.toUpperCase(), {
+          codigo: item.codigo.toUpperCase(),
+          nome: item.nome,
+        });
+      }
+      for (const t of snapPeriodo.turmas) {
+        const cod = t.codigoDisciplina.toUpperCase();
+        if (!catalogoMap.has(cod)) {
+          catalogoMap.set(cod, { codigo: cod, nome: t.nomeDisciplina });
+        }
+      }
+      const catalogoGlobal = [...catalogoMap.values()];
+
+      const novosRegistros: OfertaPdfImportada[] = [];
+      let totalTurmasLidas = 0;
+      let ultimoPeriodoDetectado: string | undefined;
+
+      for (const file of files) {
+        const paginas = await extrairPaginasDoPdf(file);
+        const res = parseOfertaPdf(paginas, {
+          disciplinasMatriz: matriz.disciplinas,
+          catalogoGlobal,
+          periodoFallback: periodo,
+          nomeArquivo: file.name,
+        });
+        totalTurmasLidas += res.totalTurmas;
+        if (res.periodoDetectado) {
+          ultimoPeriodoDetectado = res.periodoDetectado;
+        }
+        novosRegistros.push({
+          nomeArquivo: file.name,
+          periodoDetectado: res.periodoDetectado,
+          turmas: res.turmas,
+        });
+      }
+
+      setOfertasPdf((prev) => {
+        const novosNomes = new Set(novosRegistros.map((r) => r.nomeArquivo));
+        return [...prev.filter((r) => !novosNomes.has(r.nomeArquivo)), ...novosRegistros];
+      });
+
+      if (ultimoPeriodoDetectado && periodos.includes(ultimoPeriodoDetectado)) {
+        setPeriodo(ultimoPeriodoDetectado);
+      }
+
+      setFeedback(
+        `${files.length} PDF(s) processado(s) localmente no navegador: ${totalTurmasLidas} turma(s) adicionada(s) à busca.`
+      );
+    } catch (erro) {
+      setFeedback(
+        erro instanceof Error
+          ? `Não foi possível ler o PDF de oferta: ${erro.message}`
+          : "Erro inesperado ao processar o PDF de oferta."
+      );
+    } finally {
+      setImportandoPdf(false);
+      event.target.value = "";
+    }
+  };
+
+  const removerPdfImportado = (nomeArquivo: string) => {
+    setOfertasPdf((prev) => prev.filter((item) => item.nomeArquivo !== nomeArquivo));
+  };
+
+  const limparPdfsImportados = () => {
+    setOfertasPdf([]);
+    setApenasPdfsImportados(false);
+  };
 
   const conflitos = useMemo(
     () => detectarConflitosGrade(turmasSelecionadas),
@@ -323,27 +501,50 @@ export function NextSemesterPlanner({
             <Calendar className="h-5 w-5 text-sky-400" />
             <div>
               <h2 className="text-base font-semibold text-slate-100">
-                Planejador de Grade do Próximo Semestre (Sua Grade UnB)
+                Planejador de Grade do Próximo Semestre
               </h2>
               <p className="text-xs text-slate-400">
-                Consulte turmas ofertadas, filtre pelos seus pré-requisitos e monte sua grade
-                semanal sem choques de horário.
+                Consulte turmas ofertadas, importe PDFs departamentais localmente e monte sua
+                grade semanal sem choques de horário.
               </p>
             </div>
           </div>
 
-          <span
-            className={`rounded-full border px-3 py-1 text-[11px] font-medium ${
-              origem === "API_SUAGRADE"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                : "border-sky-500/40 bg-sky-500/10 text-sky-300"
-            }`}
-          >
-            Fonte:{" "}
-            {origem === "API_SUAGRADE"
-              ? "API Sua Grade UnB (Tempo Real)"
-              : "Snapshot Estático Local (Fallback CORS/Offline)"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept="application/pdf"
+              multiple
+              onChange={handleImportarPdfs}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={importandoPdf}
+              onClick={() => pdfInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-60"
+            >
+              {importandoPdf ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileUp className="h-3.5 w-3.5" />
+              )}
+              {importandoPdf ? "Lendo PDF..." : "Importar PDF(s) de Oferta"}
+            </button>
+
+            <span
+              className={`rounded-full border px-3 py-1 text-[11px] font-medium ${
+                origem === "API_SUAGRADE"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-slate-700 bg-slate-800/70 text-slate-300"
+              }`}
+            >
+              {origem === "API_SUAGRADE"
+                ? "Sua Grade UnB (Tempo Real)"
+                : "Base Local de Oferta"}
+            </span>
+          </div>
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
@@ -353,7 +554,7 @@ export function NextSemesterPlanner({
               type="text"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar na oferta por código, nome ou professor (ex: CIC0090)..."
+              placeholder="Buscar por código, nome ou professor (ex: MAT0045, Análise, Física)..."
               className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>
@@ -392,8 +593,50 @@ export function NextSemesterPlanner({
               />
               Apenas obrigatórias pendentes
             </label>
+            {ofertasPdf.length > 0 && (
+              <label className="flex cursor-pointer items-center gap-2 text-sky-300">
+                <input
+                  type="checkbox"
+                  checked={apenasPdfsImportados}
+                  onChange={(e) => setApenasPdfsImportados(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
+                />
+                Mostrar apenas PDFs importados
+              </label>
+            )}
           </div>
         </div>
+
+        {ofertasPdf.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+            <span className="text-slate-400">PDFs carregados localmente:</span>
+            {ofertasPdf.map((arq) => (
+              <span
+                key={arq.nomeArquivo}
+                className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] text-sky-200"
+              >
+                <span className="max-w-[200px] truncate">{arq.nomeArquivo}</span>
+                <span className="text-sky-300/80">({arq.turmas.length})</span>
+                <button
+                  type="button"
+                  onClick={() => removerPdfImportado(arq.nomeArquivo)}
+                  aria-label={`Remover ${arq.nomeArquivo}`}
+                  className="rounded-full p-0.5 text-sky-300 hover:bg-sky-500/20"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={limparPdfsImportados}
+              className="ml-auto inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-300"
+            >
+              <Trash2 className="h-3 w-3" />
+              Limpar PDFs
+            </button>
+          </div>
+        )}
 
         {feedback && (
           <p className="mt-3 text-xs font-medium text-sky-300">{feedback}</p>
@@ -444,6 +687,26 @@ export function NextSemesterPlanner({
             </div>
           )}
 
+          {totalOcultasPorFiltro > 0 &&
+            (busca.trim().length > 0 || disciplinasAgrupadas.length === 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <span>
+                  {totalOcultasPorFiltro} disciplina(s) correspondem à oferta, mas estão
+                  ocultas pelos filtros (bloqueadas, já cursadas ou fora das obrigatórias).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApenasElegiveis(false);
+                    setApenasObrigatoriasPendentes(false);
+                  }}
+                  className="shrink-0 rounded-md bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
+                >
+                  Mostrar todas
+                </button>
+              </div>
+            )}
+
           {carregando ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
               <RefreshCw className="h-4 w-4 animate-spin" />
@@ -451,12 +714,13 @@ export function NextSemesterPlanner({
             </div>
           ) : disciplinasAgrupadas.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">
-              Nenhuma turma encontrada para os filtros atuais. Digite um código ou nome na busca
-              acima para consultar diretamente na API Sua Grade UnB.
+              Nenhuma turma encontrada para os filtros atuais. Experimente buscar pelo nome ou
+              código da disciplina, desmarcar o filtro de elegibilidade ou importar um PDF de
+              oferta.
             </p>
           ) : (
             <div className="max-h-[640px] space-y-3 overflow-y-auto pr-1">
-              {disciplinasAgrupadas.slice(0, 50).map((grupo) => (
+              {disciplinasAgrupadas.slice(0, 80).map((grupo) => (
                 <div
                   key={grupo.codigo}
                   className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs"
@@ -514,7 +778,7 @@ export function NextSemesterPlanner({
                   </div>
 
                   <div className="mt-2 space-y-1.5">
-                    {grupo.turmas.map((turma) => {
+                    {grupo.turmas.map((turma, idx) => {
                       const ativa = turmasSelecionadas.some(
                         (s) =>
                           s.codigoDisciplina === turma.codigoDisciplina &&
@@ -523,7 +787,7 @@ export function NextSemesterPlanner({
                       );
                       return (
                         <button
-                          key={`${turma.codigoDisciplina}_${turma.turma}_${turma.horarioSigaa}`}
+                          key={`${turma.codigoDisciplina}_${turma.turma}_${turma.horarioSigaa}_${idx}`}
                           type="button"
                           onClick={() => alternarTurma(turma)}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
@@ -538,6 +802,11 @@ export function NextSemesterPlanner({
                             {turma.local && (
                               <span className="ml-1 text-slate-400">({turma.local})</span>
                             )}
+                            {turma.origemPdf && (
+                              <span className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-semibold text-sky-300">
+                                PDF
+                              </span>
+                            )}
                           </div>
                           <span className="shrink-0 font-mono font-semibold text-sky-300">
                             {turma.horarioSigaa || "A definir"}
@@ -548,6 +817,12 @@ export function NextSemesterPlanner({
                   </div>
                 </div>
               ))}
+              {disciplinasAgrupadas.length > 80 && (
+                <p className="py-2 text-center text-[11px] text-slate-400">
+                  Exibindo 80 de {disciplinasAgrupadas.length} disciplinas. Refine a busca acima
+                  para filtrar outras matérias.
+                </p>
+              )}
             </div>
           )}
         </section>

@@ -5,6 +5,28 @@ import type { TurmaOferta } from "../../types/curriculum";
  * Exemplos: 24M34, 35T12, 6N1234, 246M12.
  */
 export const HORARIO_SIGAA_REGEX = /\b([2-7]{1,6})([MTN])([1-6]{1,6})\b/gi;
+const HORARIO_NUMERICO_REGEX = /\b([2-7])(0[89]|1[0-9]|2[0-2])\b/g;
+
+const MAPA_HORA_PARA_SIGAA: Record<string, { turno: TurnoSigaa; periodos: string }[]> = {
+  "08": [{ turno: "M", periodos: "12" }],
+  "09": [{ turno: "M", periodos: "2" }],
+  "10": [{ turno: "M", periodos: "34" }],
+  "11": [{ turno: "M", periodos: "4" }],
+  "12": [
+    { turno: "M", periodos: "5" },
+    { turno: "T", periodos: "1" },
+  ],
+  "13": [{ turno: "T", periodos: "1" }],
+  "14": [{ turno: "T", periodos: "23" }],
+  "15": [{ turno: "T", periodos: "3" }],
+  "16": [{ turno: "T", periodos: "45" }],
+  "17": [{ turno: "T", periodos: "5" }],
+  "18": [{ turno: "T", periodos: "6" }],
+  "19": [{ turno: "N", periodos: "12" }],
+  "20": [{ turno: "N", periodos: "2" }],
+  "21": [{ turno: "N", periodos: "34" }],
+  "22": [{ turno: "N", periodos: "4" }],
+};
 
 export type TurnoSigaa = "M" | "T" | "N";
 
@@ -97,6 +119,83 @@ export function extrairHorariosSigaa(texto: string): string {
     }
   }
   return encontrados.join(" ");
+}
+
+/**
+ * Converte códigos numéricos no formato DHH (ex.: "208", "516", "308-508-608", "219-321-521")
+ * para blocos de horário SIGAA-UnB equivalentes (ex.: "2M12", "5T45", "356M12", "2N12 35N34").
+ */
+export function converterHorarioNumericoParaSigaa(texto: string): string {
+  if (!texto) {
+    return "";
+  }
+
+  const diasPorGrupo = new Map<
+    string,
+    { turno: TurnoSigaa; periodos: string; dias: Set<number> }
+  >();
+
+  for (const match of texto.matchAll(HORARIO_NUMERICO_REGEX)) {
+    const dia = Number(match[1]);
+    const hora = match[2];
+    const equivalencias = MAPA_HORA_PARA_SIGAA[hora];
+    if (!equivalencias || !DIAS_SIGAA[dia]) {
+      continue;
+    }
+
+    for (const eq of equivalencias) {
+      const chaveGrupo = `${eq.turno}|${eq.periodos}`;
+      const existente = diasPorGrupo.get(chaveGrupo);
+      if (existente) {
+        existente.dias.add(dia);
+      } else {
+        diasPorGrupo.set(chaveGrupo, {
+          turno: eq.turno,
+          periodos: eq.periodos,
+          dias: new Set([dia]),
+        });
+      }
+    }
+  }
+
+  if (diasPorGrupo.size === 0) {
+    return "";
+  }
+
+  const ordemTurno: Record<TurnoSigaa, number> = { M: 0, T: 1, N: 2 };
+  const gruposOrdenados = [...diasPorGrupo.values()]
+    .map((g) => ({
+      ...g,
+      diasOrdenados: [...g.dias].sort((a, b) => a - b),
+    }))
+    .sort((a, b) => {
+      if (ordemTurno[a.turno] !== ordemTurno[b.turno]) {
+        return ordemTurno[a.turno] - ordemTurno[b.turno];
+      }
+      if (a.periodos !== b.periodos) {
+        return a.periodos.localeCompare(b.periodos);
+      }
+      return (a.diasOrdenados[0] ?? 0) - (b.diasOrdenados[0] ?? 0);
+    });
+
+  return gruposOrdenados
+    .map((g) => `${g.diasOrdenados.join("")}${g.turno}${g.periodos}`)
+    .join(" ");
+}
+
+/**
+ * Reconhece silenciosamente qualquer um dos formatos de horário suportados
+ * (SIGAA padrão ou numérico DHH) e devolve no formato SIGAA normalizado.
+ */
+export function normalizarHorarioParaSigaa(texto: string): string {
+  if (!texto) {
+    return "";
+  }
+  const sigaa = extrairHorariosSigaa(texto);
+  if (sigaa) {
+    return sigaa;
+  }
+  return converterHorarioNumericoParaSigaa(texto);
 }
 
 /**

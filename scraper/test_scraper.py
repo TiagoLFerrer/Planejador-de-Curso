@@ -13,6 +13,11 @@ if str(SCRAPER_DIR) not in sys.path:
     sys.path.insert(0, str(SCRAPER_DIR))
 
 from build_optativas_index import build_optativas_index
+from scrape_suagrade_fallback import (
+    collect_discipline_codes,
+    sort_periods_desc,
+    write_oferta_snapshots,
+)
 
 from parse_sigaa_expr import (
     extract_corequisites,
@@ -247,6 +252,59 @@ class TestSigaaHtmlParsers(unittest.TestCase):
             self.assertEqual(res["totalOptativas"], 1)
             self.assertEqual(res["optativas"][0]["c"], "MAT0080")
             self.assertEqual(res["optativas"][0]["cs"], ["100", "200"])
+
+    def test_sort_periods_desc_and_write_oferta_snapshots(self) -> None:
+        self.assertEqual(sort_periods_desc(["2026/2", "2027/1"]), ["2027.1", "2026.2"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cursos_dir = tmp_path / "cursos"
+            cursos_dir.mkdir(parents=True)
+            (cursos_dir / "100.json").write_text(
+                json.dumps(
+                    {
+                        "codigoCurso": "100",
+                        "matrizes": [
+                            {
+                                "disciplinas": {
+                                    "MAT0045": {"natureza": "OBRIGATORIA"},
+                                    "CIC0100": {"natureza": "OPTATIVA"},
+                                }
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(collect_discipline_codes(cursos_dir), ["MAT0045"])
+
+            oferta_dir = tmp_path / "oferta"
+            idx = write_oferta_snapshots(
+                oferta_dir,
+                {
+                    "2027.1": [
+                        {
+                            "codigoDisciplina": "MAT0045",
+                            "nomeDisciplina": "ANALISE 1",
+                            "turma": "01",
+                            "professor": "Prof A",
+                            "horarioSigaa": "24M12",
+                            "local": "BSA",
+                            "periodo": "2027.1",
+                        }
+                    ]
+                },
+                ["2027.1", "2026.2"],
+                atualizado_em="2026-12-10T00:00:00Z",
+            )
+            self.assertEqual(idx["periodoPadrao"], "2027.1")
+            self.assertEqual(idx["totaisPorPeriodo"]["2027.1"], 1)
+            self.assertEqual(idx["totaisPorPeriodo"]["2026.2"], 0)
+            p2027 = json.loads((oferta_dir / "2027.1.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                p2027["turmas"],
+                [["MAT0045", "ANALISE 1", "01", "Prof A", "24M12", "BSA"]],
+            )
 
 
 if __name__ == "__main__":

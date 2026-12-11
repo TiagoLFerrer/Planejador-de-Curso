@@ -6,7 +6,11 @@ import {
   gerarCombinacoesSemConflito,
   haConflitoHorario,
 } from "../src/core/schedule/sigaaTime";
-import { normalizarRespostaSuaGrade } from "../src/services/suagrade/adapter";
+import {
+  expandirTurmasCompactas,
+  normalizarRespostaSuaGrade,
+} from "../src/services/suagrade/adapter";
+import { filtrarTurmasPorTermo } from "../src/services/suagrade/suaGradeClient";
 import type { TurmaOferta } from "../src/types/curriculum";
 
 describe("Horários SIGAA, Combinações, Sua Grade UnB e .ics", () => {
@@ -126,5 +130,26 @@ describe("Horários SIGAA, Combinações, Sua Grade UnB e .ics", () => {
     expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261214T235959");
     expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20261214T235959");
     expect(ics).toContain("END:VCALENDAR");
+  });
+
+  it("expande tuplas compactas da oferta e filtra busca sem diferenciar acentos", () => {
+    const expandidas = expandirTurmasCompactas(
+      [
+        ["MAT0045", "ANÁLISE 1", "01", "LILIANE MAIA", "24M12", "BSA S AT"],
+        ["MAT0025", "CÁLCULO 1", "A", "ADAIL CAVALHEIRO", "246M12", ""],
+      ],
+      "2027.1"
+    );
+
+    expect(expandidas[0].local).toBe("BSA S AT");
+    expect(expandidas[1].local).toBeUndefined();
+
+    const buscaSemAcento = filtrarTurmasPorTermo(expandidas, "analise", "2027.1");
+    expect(buscaSemAcento).toHaveLength(1);
+    expect(buscaSemAcento[0].codigoDisciplina).toBe("MAT0045");
+
+    const buscaCalculo = filtrarTurmasPorTermo(expandidas, "calculo", "2027.1");
+    expect(buscaCalculo).toHaveLength(1);
+    expect(buscaCalculo[0].codigoDisciplina).toBe("MAT0025");
   });
 });

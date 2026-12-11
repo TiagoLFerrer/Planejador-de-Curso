@@ -1,17 +1,32 @@
 import {
+  expandirTurmasCompactas,
   normalizarRespostaSuaGrade,
+  type OfertaIndexSnapshot,
+  type OfertaPeriodoCompacta,
   type OfertaSnapshot,
   type ResultadoOferta,
   type SuaGradeCourseRaw,
 } from "./adapter";
+import type { TurmaOferta } from "../../types/curriculum";
 
 const SUAGRADE_BASE = "https://api.suagradeunb.com.br";
-let snapshotCache: OfertaSnapshot | null = null;
+let indexCache: OfertaIndexSnapshot | null = null;
+const turmasPorPeriodoCache = new Map<string, TurmaOferta[]>();
+let legacySnapshotCache: OfertaSnapshot | null = null;
+let apiIndisponivelNoNavegador = false;
 
-function resolveSnapshotUrl(): string {
+export function normalizarTextoBusca(str: string): string {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim();
+}
+
+function resolveDataUrl(relativePath: string): string {
   const base = import.meta.env.BASE_URL ?? "./";
   const normalizedBase = base.endsWith("/") ? base : `${base}/`;
-  return `${normalizedBase}data/oferta_fallback.json`;
+  return `${normalizedBase}data/${relativePath}`;
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<Response> {
@@ -24,22 +39,100 @@ async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<Response
   }
 }
 
-export async function carregarSnapshotOferta(): Promise<OfertaSnapshot> {
-  if (snapshotCache) {
-    return snapshotCache;
+export async function carregarIndiceOferta(): Promise<OfertaIndexSnapshot> {
+  if (indexCache) {
+    return indexCache;
   }
-  const resp = await fetch(resolveSnapshotUrl());
-  if (!resp.ok) {
-    return {
-      atualizadoEm: "",
-      periodosDisponiveis: ["2026.2", "2027.1"],
-      periodoPadrao: "2026.2",
-      turmas: [],
-    };
+
+  try {
+    const resp = await fetch(resolveDataUrl("oferta/index.json"));
+    if (resp.ok) {
+      const data = (await resp.json()) as OfertaIndexSnapshot;
+      indexCache = data;
+      return data;
+    }
+  } catch {
+    // Tenta fallback legado
   }
-  const data = (await resp.json()) as OfertaSnapshot;
-  snapshotCache = data;
-  return data;
+
+  const legacy = await carregarLegacySnapshotOferta();
+  return {
+    atualizadoEm: legacy.atualizadoEm,
+    periodosDisponiveis: legacy.periodosDisponiveis,
+    periodoPadrao: legacy.periodoPadrao,
+  };
+}
+
+async function carregarLegacySnapshotOferta(): Promise<OfertaSnapshot> {
+  if (legacySnapshotCache) {
+    return legacySnapshotCache;
+  }
+  try {
+    const resp = await fetch(resolveDataUrl("oferta_fallback.json"));
+    if (resp.ok) {
+      const data = (await resp.json()) as OfertaSnapshot;
+      legacySnapshotCache = data;
+      return data;
+    }
+  } catch {
+    // Sem snapshot legado disponível
+  }
+  return {
+    atualizadoEm: "",
+    periodosDisponiveis: ["2027.1", "2026.2"],
+    periodoPadrao: "2027.1",
+    turmas: [],
+  };
+}
+
+export async function carregarTurmasPeriodoSnapshot(
+  periodoDot: string
+): Promise<{ turmas: TurmaOferta[]; atualizadoEm: string }> {
+  const cached = turmasPorPeriodoCache.get(periodoDot);
+  if (cached) {
+    return { turmas: cached, atualizadoEm: indexCache?.atualizadoEm ?? "" };
+  }
+
+  try {
+    const resp = await fetch(
+      resolveDataUrl(`oferta/${encodeURIComponent(periodoDot)}.json`)
+    );
+    if (resp.ok) {
+      const payload = (await resp.json()) as OfertaPeriodoCompacta;
+      const expandidas = expandirTurmasCompactas(payload.turmas ?? [], periodoDot);
+      turmasPorPeriodoCache.set(periodoDot, expandidas);
+      return { turmas: expandidas, atualizadoEm: payload.atualizadoEm ?? "" };
+    }
+  } catch {
+    // Cai para fallback legado
+  }
+
+  const legacy = await carregarLegacySnapshotOferta();
+  const filtradas = legacy.turmas.filter((t) => !t.periodo || t.periodo === periodoDot);
+  return { turmas: filtradas, atualizadoEm: legacy.atualizadoEm };
+}
+
+export function filtrarTurmasPorTermo(
+  turmas: TurmaOferta[],
+  termo: string,
+  periodo?: string
+): TurmaOferta[] {
+  const periodoDot = periodo ? periodo.replace("/", ".") : undefined;
+  const termoNorm = normalizarTextoBusca(termo);
+
+  return turmas.filter((t) => {
+    if (periodoDot && t.periodo && t.periodo !== periodoDot) {
+      return false;
+    }
+    if (!termoNorm) {
+      return true;
+    }
+    return (
+      normalizarTextoBusca(t.codigoDisciplina).includes(termoNorm) ||
+      normalizarTextoBusca(t.nomeDisciplina).includes(termoNorm) ||
+      normalizarTextoBusca(t.professor).includes(termoNorm)
+    );
+  });
 }
 
 export async function buscarPeriodosOferta(): Promise<{
@@ -47,24 +140,34 @@ export async function buscarPeriodosOferta(): Promise<{
   padrao: string;
   origem: "API_SUAGRADE" | "SNAPSHOT_ESTATICO";
 }> {
-  try {
-    const resp = await fetchWithTimeout(`${SUAGRADE_BASE}/courses/year-period/`, 3500);
-    if (resp.ok) {
-      const data = (await resp.json()) as { "year/period"?: string[] };
-      const lista = (data["year/period"] ?? []).map((p) => p.replace("/", "."));
-      if (lista.length > 0) {
-        return { periodos: lista, padrao: lista[0], origem: "API_SUAGRADE" };
+  if (!apiIndisponivelNoNavegador) {
+    try {
+      const resp = await fetchWithTimeout(`${SUAGRADE_BASE}/courses/year-period/`, 3000);
+      if (resp.ok) {
+        const data = (await resp.json()) as { "year/period"?: string[] };
+        const lista = (data["year/period"] ?? [])
+          .map((p) => p.replace("/", "."))
+          .sort()
+          .reverse();
+        if (lista.length > 0) {
+          return { periodos: lista, padrao: lista[0], origem: "API_SUAGRADE" };
+        }
+      } else {
+        apiIndisponivelNoNavegador = true;
       }
+    } catch {
+      apiIndisponivelNoNavegador = true;
     }
-  } catch {
-    // Fallback silencioso (ex.: bloqueio CORS no GitHub Pages)
   }
 
-  const snap = await carregarSnapshotOferta();
-  const lista = snap.periodosDisponiveis.length > 0 ? snap.periodosDisponiveis : ["2026.2"];
+  const indice = await carregarIndiceOferta();
+  const lista =
+    indice.periodosDisponiveis.length > 0
+      ? [...indice.periodosDisponiveis].sort().reverse()
+      : ["2027.1", "2026.2"];
   return {
     periodos: lista,
-    padrao: snap.periodoPadrao || lista[0],
+    padrao: indice.periodoPadrao || lista[0],
     origem: "SNAPSHOT_ESTATICO",
   };
 }
@@ -77,14 +180,15 @@ export async function buscarOferta(
   const [year, period] = periodoDot.split(".");
   const termoLimpo = termo.trim();
 
-  if (termoLimpo.length >= 2 && year && period) {
+  // API Sua Grade rejeita buscas < 4 chars (HTTP 400) e não envia headers CORS em browsers
+  if (!apiIndisponivelNoNavegador && termoLimpo.length >= 4 && year && period) {
     try {
       const qs = new URLSearchParams({
         search: termoLimpo,
         year,
         period,
       });
-      const resp = await fetchWithTimeout(`${SUAGRADE_BASE}/courses/?${qs.toString()}`, 4500);
+      const resp = await fetchWithTimeout(`${SUAGRADE_BASE}/courses/?${qs.toString()}`, 4000);
       if (resp.ok) {
         const raw = (await resp.json()) as SuaGradeCourseRaw[];
         if (Array.isArray(raw)) {
@@ -95,29 +199,14 @@ export async function buscarOferta(
         }
       }
     } catch {
-      // Cai automaticamente para o snapshot estático local
+      apiIndisponivelNoNavegador = true;
     }
   }
 
-  const snap = await carregarSnapshotOferta();
-  const termoUpper = termoLimpo.toUpperCase();
-  const filtradas = snap.turmas.filter((t) => {
-    if (t.periodo && t.periodo !== periodoDot) {
-      return false;
-    }
-    if (!termoUpper) {
-      return true;
-    }
-    return (
-      t.codigoDisciplina.toUpperCase().includes(termoUpper) ||
-      t.nomeDisciplina.toUpperCase().includes(termoUpper) ||
-      t.professor.toUpperCase().includes(termoUpper)
-    );
-  });
-
+  const { turmas, atualizadoEm } = await carregarTurmasPeriodoSnapshot(periodoDot);
   return {
-    turmas: filtradas,
+    turmas: filtrarTurmasPorTermo(turmas, termoLimpo, periodoDot),
     origem: "SNAPSHOT_ESTATICO",
-    atualizadoEm: snap.atualizadoEm,
+    atualizadoEm,
   };
 }
