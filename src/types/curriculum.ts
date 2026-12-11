@@ -109,6 +109,7 @@ export type MencaoUnB =
 
 export interface DisciplinaNoSemestre {
   id: string;
+  /** Código da disciplina (pode ser string vazia "" para matérias avulsas sem código). */
   codigo: string;
   nomeManual?: string;
   creditos: number;
@@ -117,6 +118,8 @@ export interface DisciplinaNoSemestre {
   turma?: string;
   fixadaNoSemestre?: boolean;
   categoriaAlvo?: "OBRIGATORIA" | "OPTATIVA" | "MODULO_LIVRE" | "EXTENSAO";
+  /** Códigos de disciplinas da matriz/UnB equivalentes definidos manualmente pelo estudante. */
+  equivalenciasManuais?: string[];
 }
 
 export type TipoAtividadeExtra =

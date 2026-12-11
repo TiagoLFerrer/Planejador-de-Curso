@@ -18,6 +18,7 @@ import type {
   MencaoUnB,
   SemestreUsuario,
 } from "../../types/curriculum";
+import { EquivalencesPicker } from "./EquivalencesPicker";
 
 interface AddCourseModalProps {
   semestre: SemestreUsuario;
@@ -62,6 +63,18 @@ export function AddCourseModal({
   const [creditosAvulso, setCreditosAvulso] = useState(4);
   const [categoriaAvulsa, setCategoriaAvulsa] =
     useState<NonNullable<DisciplinaNoSemestre["categoriaAlvo"]>>("MODULO_LIVRE");
+  const [categoriaAlteradaManualmente, setCategoriaAlteradaManualmente] = useState(false);
+  const [equivalenciasAvulsa, setEquivalenciasAvulsa] = useState<string[]>([]);
+
+  const handleChangeEquivalenciasAvulsa = (codigos: string[]) => {
+    setEquivalenciasAvulsa(codigos);
+    if (
+      !categoriaAlteradaManualmente &&
+      codigos.some((c) => matriz.disciplinas[c]?.natureza === "OBRIGATORIA")
+    ) {
+      setCategoriaAvulsa("OBRIGATORIA");
+    }
+  };
 
   const disciplinasFiltradas = useMemo(() => {
     const termo = busca.trim().toLowerCase();
@@ -103,7 +116,7 @@ export function AddCourseModal({
 
   const handleAddAvulsa = (event: FormEvent) => {
     event.preventDefault();
-    if (!codigoAvulso.trim()) {
+    if (!nomeAvulso.trim() && !codigoAvulso.trim()) {
       return;
     }
     onAdd({
@@ -113,6 +126,8 @@ export function AddCourseModal({
       mencao: mostrarMencoes ? mencaoManual : situacaoParaMencao(situacao),
       horarioSigaa: horarioSigaa.trim() || undefined,
       categoriaAlvo: categoriaAvulsa,
+      equivalenciasManuais:
+        equivalenciasAvulsa.length > 0 ? equivalenciasAvulsa : undefined,
     });
     onClose();
   };
@@ -126,7 +141,8 @@ export function AddCourseModal({
               Adicionar disciplina em {semestre.id}
             </h3>
             <p className="text-xs text-slate-400">
-              Escolha da matriz curricular ou informe um código avulso / módulo livre.
+              Escolha da matriz curricular ou cadastre uma matéria avulsa (com ou sem código)
+              e defina suas equivalências.
             </p>
           </div>
           <button
@@ -161,7 +177,7 @@ export function AddCourseModal({
                     : "text-slate-300 hover:text-white"
                 }`}
               >
-                Código Avulso / Módulo Livre
+                Matéria Avulsa
               </button>
             </div>
 
@@ -323,17 +339,33 @@ export function AddCourseModal({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleAddAvulsa} className="space-y-4 p-5 text-xs">
-            <div className="grid gap-3 sm:grid-cols-2">
+          <form
+            onSubmit={handleAddAvulsa}
+            className="flex-1 space-y-4 overflow-y-auto p-5 text-xs"
+          >
+            <div>
+              <label className="mb-1 block text-slate-300">
+                Nome da matéria <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                required={!codigoAvulso.trim()}
+                value={nomeAvulso}
+                onChange={(e) => setNomeAvulso(e.target.value)}
+                placeholder="Ex.: Cálculo I (Aproveitamento) ou Tópicos Especiais"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 placeholder:text-slate-500"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-slate-400">Código da disciplina</label>
+                <label className="mb-1 block text-slate-400">Código (opcional)</label>
                 <input
                   type="text"
-                  required
                   value={codigoAvulso}
                   onChange={(e) => setCodigoAvulso(e.target.value.toUpperCase())}
-                  placeholder="Ex.: FGA0158"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                  placeholder="Opcional (ex.: FGA0158)"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 placeholder:text-slate-500"
                 />
               </div>
 
@@ -348,36 +380,33 @@ export function AddCourseModal({
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
                 />
               </div>
+
+              <div>
+                <label className="mb-1 block text-slate-400">Categoria no curso</label>
+                <select
+                  value={categoriaAvulsa}
+                  onChange={(e) => {
+                    setCategoriaAlteradaManualmente(true);
+                    setCategoriaAvulsa(
+                      e.target.value as NonNullable<DisciplinaNoSemestre["categoriaAlvo"]>
+                    );
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                >
+                  <option value="MODULO_LIVRE">Módulo Livre</option>
+                  <option value="OPTATIVA">Optativa</option>
+                  <option value="OBRIGATORIA">Obrigatória / Equivalência</option>
+                  <option value="EXTENSAO">Extensão</option>
+                </select>
+              </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-slate-400">Nome (opcional)</label>
-              <input
-                type="text"
-                value={nomeAvulso}
-                onChange={(e) => setNomeAvulso(e.target.value)}
-                placeholder="Ex.: Tópicos Especiais em Computação"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-slate-400">Categoria no curso</label>
-              <select
-                value={categoriaAvulsa}
-                onChange={(e) =>
-                  setCategoriaAvulsa(
-                    e.target.value as NonNullable<DisciplinaNoSemestre["categoriaAlvo"]>
-                  )
-                }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              >
-                <option value="MODULO_LIVRE">Módulo Livre</option>
-                <option value="OPTATIVA">Optativa</option>
-                <option value="OBRIGATORIA">Obrigatória / Equivalência</option>
-                <option value="EXTENSAO">Extensão</option>
-              </select>
-            </div>
+            <EquivalencesPicker
+              matriz={matriz}
+              value={equivalenciasAvulsa}
+              onChange={handleChangeEquivalenciasAvulsa}
+              codigoProprio={codigoAvulso}
+            />
 
             <div className="flex justify-end gap-2">
               <button

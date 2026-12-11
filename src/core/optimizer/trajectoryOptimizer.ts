@@ -9,10 +9,13 @@ import type {
   SemestreUsuario,
 } from "../../types/curriculum";
 import {
+  chaveDeduplicacaoItem,
   construirGrafoDependencias,
   estaOmitida,
   extrairCodigosDaExpressao,
   MENCOES_APROVADAS,
+  obterCodigosCumpridosPeloItem,
+  registrarCodigosDoItem,
 } from "../curriculum/graph";
 import { ofertaCompativelComSemestre } from "../curriculum/seasonalOfferings";
 import {
@@ -103,6 +106,7 @@ export function calcularTrajetoriaOtima(
   );
 
   const codigosCumpridos = new Set<string>();
+  const chavesCumpridasCh = new Set<string>();
   let cargaHorariaAcumulada = atividadesExtras.reduce(
     (acc, item) => acc + item.cargaHoraria,
     0
@@ -110,24 +114,30 @@ export function calcularTrajetoriaOtima(
 
   for (const sem of semestresBase) {
     for (const item of sem.disciplinas) {
-      const cod = item.codigo.toUpperCase();
+      const codigosItem = obterCodigosCumpridosPeloItem(item);
+      const chaveCh = chaveDeduplicacaoItem(item);
+      const algumaReprovada = codigosItem.some((c) => reprovadosSimulados.has(c));
+
       if (MENCOES_APROVADAS.has(item.mencao)) {
-        if (!codigosCumpridos.has(cod)) {
-          codigosCumpridos.add(cod);
+        registrarCodigosDoItem(codigosCumpridos, item);
+        if (!chavesCumpridasCh.has(chaveCh)) {
+          chavesCumpridasCh.add(chaveCh);
           cargaHorariaAcumulada += item.creditos * 15;
         }
       } else if (
         item.mencao === "MATR" &&
         configuracao.considerarEmCursoComoAprovadas &&
-        !reprovadosSimulados.has(cod)
+        !algumaReprovada
       ) {
-        if (!codigosCumpridos.has(cod)) {
-          codigosCumpridos.add(cod);
+        registrarCodigosDoItem(codigosCumpridos, item);
+        if (!chavesCumpridasCh.has(chaveCh)) {
+          chavesCumpridasCh.add(chaveCh);
           cargaHorariaAcumulada += item.creditos * 15;
         }
       } else if (item.mencao === "PLANEJADA" && sem.bloqueado) {
-        if (!codigosCumpridos.has(cod)) {
-          codigosCumpridos.add(cod);
+        registrarCodigosDoItem(codigosCumpridos, item);
+        if (!chavesCumpridasCh.has(chaveCh)) {
+          chavesCumpridasCh.add(chaveCh);
           cargaHorariaAcumulada += item.creditos * 15;
         }
       }

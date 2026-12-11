@@ -16,7 +16,11 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { MENCOES_APROVADAS } from "../../core/curriculum/graph";
+import {
+  chaveDeduplicacaoItem,
+  MENCOES_APROVADAS,
+  registrarCodigosDoItem,
+} from "../../core/curriculum/graph";
 import { formatarRegraOfertaSazonal } from "../../core/curriculum/seasonalOfferings";
 import { extrairPaginasDoPdf } from "../../core/pdf/extractLines";
 import {
@@ -204,6 +208,7 @@ export function NextSemesterPlanner({
 
   const contextoAvaliacao: ContextoAvaliacao = useMemo(() => {
     const codigosCumpridos = new Set<string>();
+    const chavesCumpridasCh = new Set<string>();
     let cargaHorariaAcumulada = atividadesExtras.reduce(
       (acc, item) => acc + item.cargaHoraria,
       0
@@ -211,13 +216,14 @@ export function NextSemesterPlanner({
 
     for (const sem of semestres) {
       for (const item of sem.disciplinas) {
-        const cod = item.codigo.toUpperCase();
+        const chaveCh = chaveDeduplicacaoItem(item);
         if (
           MENCOES_APROVADAS.has(item.mencao) ||
           (item.mencao === "MATR" && configuracao.considerarEmCursoComoAprovadas)
         ) {
-          if (!codigosCumpridos.has(cod)) {
-            codigosCumpridos.add(cod);
+          registrarCodigosDoItem(codigosCumpridos, item);
+          if (!chavesCumpridasCh.has(chaveCh)) {
+            chavesCumpridasCh.add(chaveCh);
             cargaHorariaAcumulada += item.creditos * 15;
           }
         }

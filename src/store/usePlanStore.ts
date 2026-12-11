@@ -61,6 +61,16 @@ function generateId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function normalizarEquivalenciasManuais(lista?: string[]): string[] | undefined {
+  if (!lista || lista.length === 0) {
+    return undefined;
+  }
+  const unicas = Array.from(
+    new Set(lista.map((c) => c.trim().toUpperCase()).filter(Boolean))
+  );
+  return unicas.length > 0 ? unicas : undefined;
+}
+
 /**
  * Sugere o próximo rótulo de semestre letivo da UnB (`YYYY.1` -> `YYYY.2` -> `(YYYY+1).1`).
  */
@@ -375,7 +385,10 @@ export const usePlanStore = create<PlanStore>()(
                       ...sem.disciplinas,
                       {
                         ...entrada,
-                        codigo: entrada.codigo.toUpperCase().trim(),
+                        codigo: (entrada.codigo ?? "").toUpperCase().trim(),
+                        equivalenciasManuais: normalizarEquivalenciasManuais(
+                          entrada.equivalenciasManuais
+                        ),
                         id: generateId("disc"),
                       },
                     ],
@@ -401,9 +414,16 @@ export const usePlanStore = create<PlanStore>()(
                         ? {
                             ...item,
                             ...patch,
-                            codigo: patch.codigo
-                              ? patch.codigo.toUpperCase().trim()
-                              : item.codigo,
+                            codigo:
+                              patch.codigo !== undefined
+                                ? patch.codigo.toUpperCase().trim()
+                                : item.codigo,
+                            equivalenciasManuais:
+                              patch.equivalenciasManuais !== undefined
+                                ? normalizarEquivalenciasManuais(
+                                    patch.equivalenciasManuais
+                                  )
+                                : item.equivalenciasManuais,
                           }
                         : item
                     ),

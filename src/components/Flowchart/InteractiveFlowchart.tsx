@@ -10,6 +10,7 @@ import {
   EyeOff,
   FileUp,
   GitBranch,
+  Link2,
   Lock,
   Pencil,
   Plus,
@@ -25,6 +26,7 @@ import {
   MENCOES_APROVADAS,
   MENCOES_SEM_CREDITO,
   obterCadeiaDependencias,
+  obterCodigosCumpridosPeloItem,
   validarPreRequisitosPorSemestre,
   type StatusDisciplinaFluxo,
 } from "../../core/curriculum/graph";
@@ -51,6 +53,7 @@ import { usePlanStore } from "../../store/usePlanStore";
 import type {
   CatalogoCursos,
   DisciplinaMatriz,
+  DisciplinaNoSemestre,
   ExpressaoLogica,
   MatrizCurricular,
   MencaoUnB,
@@ -59,6 +62,7 @@ import type {
 import { ElectivesPanel } from "../ElectivesPanel";
 import { SectionHelpButton } from "../HelpModal";
 import { AddCourseModal } from "./AddCourseModal";
+import { EditCourseEquivalencesModal } from "./EditCourseEquivalencesModal";
 
 interface InteractiveFlowchartProps {
   matriz: MatrizCurricular;
@@ -146,6 +150,10 @@ export function InteractiveFlowchart({
   const [codigoFixado, setCodigoFixado] = useState<string | null>(null);
   const [modoSetas, setModoSetas] = useState<"FOCADA" | "TODAS" | "OCULTAR">("FOCADA");
   const [modalSemestreId, setModalSemestreId] = useState<string | null>(null);
+  const [itemEditandoEquiv, setItemEditandoEquiv] = useState<{
+    semestreId: string;
+    item: DisciplinaNoSemestre;
+  } | null>(null);
   const [abaPendentes, setAbaPendentes] = useState<"DISPONIVEL" | "BLOQUEADA" | "OMITIDA">(
     "DISPONIVEL"
   );
@@ -329,13 +337,17 @@ export function InteractiveFlowchart({
       const scrollTop = container.scrollTop;
 
       const elemPorCodigo = new Map<string, HTMLElement[]>();
-      const nodes = container.querySelectorAll<HTMLElement>("[data-flow-code]");
+      const nodes = container.querySelectorAll<HTMLElement>("[data-flow-codes]");
       nodes.forEach((el) => {
-        const cod = el.dataset.flowCode?.toUpperCase();
-        if (!cod) return;
-        const arr = elemPorCodigo.get(cod) ?? [];
-        arr.push(el);
-        elemPorCodigo.set(cod, arr);
+        const lista = (el.dataset.flowCodes ?? "")
+          .split(",")
+          .map((c) => c.trim().toUpperCase())
+          .filter(Boolean);
+        for (const cod of lista) {
+          const arr = elemPorCodigo.get(cod) ?? [];
+          arr.push(el);
+          elemPorCodigo.set(cod, arr);
+        }
       });
 
       const novasSetas: SetaSvg[] = [];
@@ -829,10 +841,11 @@ export function InteractiveFlowchart({
                 const exportarSemestreIcs = () => {
                   const ics = gerarCalendarioIcs(
                     disciplinasComHorario.map((d) => ({
-                      codigo: d.codigo,
+                      codigo: d.codigo || d.nomeManual || "AVULSA",
                       nome:
-                        matriz.disciplinas[d.codigo.toUpperCase()]?.nome ??
-                        d.nomeManual,
+                        (d.codigo
+                          ? matriz.disciplinas[d.codigo.toUpperCase()]?.nome
+                          : undefined) ?? d.nomeManual,
                       turma: d.turma,
                       horarioSigaa: d.horarioSigaa ?? "",
                     })),
@@ -1025,15 +1038,34 @@ export function InteractiveFlowchart({
 
                     <div className="flex-1 space-y-2.5">
                       {sem.disciplinas.map((item) => {
-                        const codUpper = item.codigo.toUpperCase();
-                        const discMatriz = matriz.disciplinas[codUpper];
-                        const omitida = discMatriz ? estaOmitida(discMatriz, configuracao) : false;
+                        const codUpper = item.codigo.trim().toUpperCase();
+                        const discMatriz = codUpper
+                          ? matriz.disciplinas[codUpper]
+                          : undefined;
+                        const equivalenciasManuais = (item.equivalenciasManuais ?? [])
+                          .map((c) => c.trim().toUpperCase())
+                          .filter(Boolean);
+                        const codigosCard = obterCodigosCumpridosPeloItem(item);
+                        const codigoFocoCard = codigosCard[0] ?? null;
+                        const labelAria =
+                          codUpper || item.nomeManual || "Matéria avulsa";
+                        const omitida = discMatriz
+                          ? estaOmitida(discMatriz, configuracao)
+                          : false;
                         const alertas = alertasPreReq.get(item.id);
 
-                        const ehFocada = codigoAtivo === codUpper;
-                        const ehAncestral = cadeiaAtiva?.ancestrais.has(codUpper) ?? false;
-                        const ehDescendente = cadeiaAtiva?.descendentes.has(codUpper) ?? false;
-                        const ehCorreq = cadeiaAtiva?.correquisitos.has(codUpper) ?? false;
+                        const ehFocada = Boolean(
+                          codigoAtivo && codigosCard.includes(codigoAtivo)
+                        );
+                        const ehAncestral = codigosCard.some(
+                          (c) => cadeiaAtiva?.ancestrais.has(c) ?? false
+                        );
+                        const ehDescendente = codigosCard.some(
+                          (c) => cadeiaAtiva?.descendentes.has(c) ?? false
+                        );
+                        const ehCorreq = codigosCard.some(
+                          (c) => cadeiaAtiva?.correquisitos.has(c) ?? false
+                        );
 
                         let destaqueClasse = "";
                         if (codigoAtivo) {
@@ -1054,22 +1086,32 @@ export function InteractiveFlowchart({
                           <article
                             key={item.id}
                             data-flow-code={codUpper}
+                            data-flow-codes={codigosCard.join(",")}
                             data-flow-item={item.id}
-                            onMouseEnter={() => setCodigoFocado(codUpper)}
+                            onMouseEnter={() => {
+                              if (codigoFocoCard) setCodigoFocado(codigoFocoCard);
+                            }}
                             onMouseLeave={() => setCodigoFocado(null)}
-                            onClick={() =>
+                            onClick={() => {
+                              if (!codigoFocoCard) return;
                               setCodigoFixado((prev) =>
-                                prev === codUpper ? null : codUpper
-                              )
-                            }
+                                prev === codigoFocoCard ? null : codigoFocoCard
+                              );
+                            }}
                             className={`cursor-pointer rounded-lg border p-2.5 text-xs transition-all ${estiloCardPorMencao(
                               item.mencao
                             )} ${destaqueClasse} ${omitida ? "opacity-55" : ""}`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="font-mono font-semibold text-slate-100">
-                                {codUpper}
-                              </span>
+                              {codUpper ? (
+                                <span className="font-mono font-semibold text-slate-100">
+                                  {codUpper}
+                                </span>
+                              ) : (
+                                <span className="rounded border border-dashed border-slate-600 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                  Avulsa
+                                </span>
+                              )}
                               <div className="flex items-center gap-1">
                                 {mostrarMencoes && (
                                   <span
@@ -1086,6 +1128,25 @@ export function InteractiveFlowchart({
                                 </span>
                                 {!bloqueado && (
                                   <>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setItemEditandoEquiv({
+                                          semestreId: sem.id,
+                                          item,
+                                        });
+                                      }}
+                                      title="Definir equivalências / editar matéria"
+                                      aria-label={`Equivalências de ${labelAria}`}
+                                      className={`rounded p-0.5 ${
+                                        equivalenciasManuais.length > 0
+                                          ? "text-cyan-300"
+                                          : "text-slate-500 hover:text-cyan-300"
+                                      }`}
+                                    >
+                                      <Link2 className="h-3 w-3" />
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -1132,6 +1193,20 @@ export function InteractiveFlowchart({
                             </p>
 
                             <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {equivalenciasManuais.map((eqCod) => (
+                                <span
+                                  key={eqCod}
+                                  title={
+                                    matriz.disciplinas[eqCod]?.nome
+                                      ? `Equivalente a ${eqCod} — ${matriz.disciplinas[eqCod].nome}`
+                                      : `Equivalente a ${eqCod}`
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
+                                >
+                                  <Link2 className="h-2.5 w-2.5" />
+                                  Equiv: {eqCod}
+                                </span>
+                              ))}
                               {item.mencao === "TR" && (
                                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
                                   Trancada (desconsiderada)
@@ -1182,7 +1257,7 @@ export function InteractiveFlowchart({
                                       mencao: e.target.value as MencaoUnB,
                                     })
                                   }
-                                  aria-label={`Menção de ${codUpper}`}
+                                  aria-label={`Menção de ${labelAria}`}
                                   className="max-w-[132px] rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-65"
                                 >
                                   {OPCOES_MENCAO_COMPLETAS.map((op) => (
@@ -1202,7 +1277,7 @@ export function InteractiveFlowchart({
                                       ),
                                     })
                                   }
-                                  aria-label={`Situação de ${codUpper}`}
+                                  aria-label={`Situação de ${labelAria}`}
                                   className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-65"
                                 >
                                   {OPCOES_SITUACAO_SIMPLES.map((op) => (
@@ -1223,7 +1298,7 @@ export function InteractiveFlowchart({
                                       item.id
                                     )
                                   }
-                                  aria-label={`Mover ${codUpper} para outro semestre`}
+                                  aria-label={`Mover ${labelAria} para outro semestre`}
                                   className="ml-auto max-w-[105px] rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-300"
                                 >
                                   {semestres.map((dest) => (
@@ -1577,6 +1652,22 @@ export function InteractiveFlowchart({
           statusPorCodigo={statusPorCodigoParaModal}
           onAdd={(entrada) => adicionarDisciplinaNoSemestre(modalSemestre.id, entrada)}
           onClose={() => setModalSemestreId(null)}
+        />
+      )}
+
+      {itemEditandoEquiv && (
+        <EditCourseEquivalencesModal
+          semestreId={itemEditandoEquiv.semestreId}
+          item={itemEditandoEquiv.item}
+          matriz={matriz}
+          onSave={(patch) =>
+            atualizarDisciplinaNoSemestre(
+              itemEditandoEquiv.semestreId,
+              itemEditandoEquiv.item.id,
+              patch
+            )
+          }
+          onClose={() => setItemEditandoEquiv(null)}
         />
       )}
         </>

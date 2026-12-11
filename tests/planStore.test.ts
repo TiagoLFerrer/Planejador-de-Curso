@@ -256,4 +256,41 @@ describe("Store do Plano Curricular (usePlanStore)", () => {
     store.removerCenario("principal");
     expect(usePlanStore.getState().cenarios).toHaveLength(1);
   });
+
+  it("permite adicionar matéria avulsa sem código e atualizar/limpar equivalências manuais", () => {
+    const store = usePlanStore.getState();
+    store.limparTodosOsDados();
+
+    const semId = store.adicionarSemestre({ id: "2026.1", status: "CONCLUIDO" });
+    store.adicionarDisciplinaNoSemestre(semId, {
+      codigo: "",
+      nomeManual: "Disciplina Externa de Aproveitamento",
+      creditos: 4,
+      mencao: "APR",
+      categoriaAlvo: "OBRIGATORIA",
+      equivalenciasManuais: [" mat0025 ", "MAT0025", "cic0004"],
+    });
+
+    let item = usePlanStore.getState().semestres[0].disciplinas[0];
+    expect(item.codigo).toBe("");
+    expect(item.nomeManual).toBe("Disciplina Externa de Aproveitamento");
+    expect(item.equivalenciasManuais).toEqual(["MAT0025", "CIC0004"]);
+
+    store.atualizarDisciplinaNoSemestre(semId, item.id, {
+      codigo: "EXT0001",
+      equivalenciasManuais: ["mat0026"],
+    });
+    item = usePlanStore.getState().semestres[0].disciplinas[0];
+    expect(item.codigo).toBe("EXT0001");
+    expect(item.equivalenciasManuais).toEqual(["MAT0026"]);
+
+    // Limpar código e remover equivalências
+    store.atualizarDisciplinaNoSemestre(semId, item.id, {
+      codigo: "",
+      equivalenciasManuais: [],
+    });
+    item = usePlanStore.getState().semestres[0].disciplinas[0];
+    expect(item.codigo).toBe("");
+    expect(item.equivalenciasManuais).toBeUndefined();
+  });
 });

@@ -29,6 +29,7 @@ export const SECTION_GUIDES: Record<SecaoAjuda, GuiaSecao> = {
       "Arraste horizontalmente com o mouse (ou com o dedo no celular) para navegar pelos semestres sem depender da barra de rolagem.",
       "Clique em um semestre desbloqueado ('Selecionar / Alocando') para ver abaixo quais obrigatórias estão liberadas ou bloqueadas considerando tudo o que foi alocado até o semestre anterior.",
       "Use o ícone de cadeado no cabeçalho do semestre para bloquear semestres já fechados contra edições acidentais.",
+      "Em '+ Adicionar disciplina' → 'Matéria Avulsa', cadastre disciplinas apenas pelo nome (sem precisar de código) e defina equivalências manuais para destravar pré-requisitos e contar na integralização. Também é possível editar equivalências depois pelo ícone de corrente em cada card.",
       "Ative o botão 'Mostrar menções' se quiser visualizar e editar suas notas do histórico (SS, MS, MM...) diretamente nos cards.",
     ],
     dicas: [

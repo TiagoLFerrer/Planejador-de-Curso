@@ -6,7 +6,12 @@ import type {
   SemestreUsuario,
 } from "../../types/curriculum";
 import { disciplinaCumprida, type ContextoAvaliacao } from "../prerequisites/evaluator";
-import { estaOmitida, MENCOES_APROVADAS } from "./graph";
+import {
+  chaveDeduplicacaoItem,
+  estaOmitida,
+  MENCOES_APROVADAS,
+  registrarCodigosDoItem,
+} from "./graph";
 
 export interface ResumoProgresso {
   regulares: {
@@ -61,6 +66,7 @@ export function calcularResumoProgresso(
   const codigosAprovados = new Set<string>();
   const codigosEmCurso = new Set<string>();
   const codigosPlanejados = new Set<string>();
+  const chavesAprovadas = new Set<string>();
 
   let creditosOptativosDisciplinas = 0;
   let creditosModuloLivreDisciplinas = 0;
@@ -68,26 +74,44 @@ export function calcularResumoProgresso(
 
   for (const sem of semestres) {
     for (const item of sem.disciplinas) {
-      const cod = item.codigo.toUpperCase();
+      const cod = item.codigo.trim().toUpperCase();
+      const chave = chaveDeduplicacaoItem(item);
       if (MENCOES_APROVADAS.has(item.mencao)) {
-        if (!codigosAprovados.has(cod)) {
-          codigosAprovados.add(cod);
+        registrarCodigosDoItem(codigosAprovados, item);
+        if (!chavesAprovadas.has(chave)) {
+          chavesAprovadas.add(chave);
           cargaHorariaDisciplinasAprovadas += item.creditos * 15;
 
-          const discMatriz = matriz.disciplinas[cod];
-          if (item.categoriaAlvo === "MODULO_LIVRE" || !discMatriz) {
-            creditosModuloLivreDisciplinas += item.creditos;
+          const discMatriz = cod ? matriz.disciplinas[cod] : undefined;
+          const equivObrigatoria = (item.equivalenciasManuais ?? []).some(
+            (eq) =>
+              matriz.disciplinas[eq.trim().toUpperCase()]?.natureza === "OBRIGATORIA"
+          );
+          const equivOptativa = (item.equivalenciasManuais ?? []).some(
+            (eq) =>
+              matriz.disciplinas[eq.trim().toUpperCase()]?.natureza === "OPTATIVA"
+          );
+
+          if (
+            item.categoriaAlvo === "OBRIGATORIA" ||
+            discMatriz?.natureza === "OBRIGATORIA" ||
+            equivObrigatoria
+          ) {
+            // Integraliza obrigatória da matriz; não conta em Optativa/Módulo Livre
           } else if (
             item.categoriaAlvo === "OPTATIVA" ||
-            discMatriz.natureza === "OPTATIVA"
+            discMatriz?.natureza === "OPTATIVA" ||
+            equivOptativa
           ) {
             creditosOptativosDisciplinas += item.creditos;
+          } else if (item.categoriaAlvo !== "EXTENSAO") {
+            creditosModuloLivreDisciplinas += item.creditos;
           }
         }
       } else if (item.mencao === "MATR") {
-        codigosEmCurso.add(cod);
+        registrarCodigosDoItem(codigosEmCurso, item);
       } else if (item.mencao === "PLANEJADA") {
-        codigosPlanejados.add(cod);
+        registrarCodigosDoItem(codigosPlanejados, item);
       }
     }
   }

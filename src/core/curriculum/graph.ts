@@ -1,6 +1,7 @@
 import type {
   ConfiguracaoOtimizacao,
   DisciplinaMatriz,
+  DisciplinaNoSemestre,
   ExpressaoLogica,
   MatrizCurricular,
   MencaoUnB,
@@ -31,6 +32,50 @@ export const MENCOES_APROVADAS = new Set<MencaoUnB>([
 ]);
 
 export const MENCOES_SEM_CREDITO = new Set<MencaoUnB>(["MI", "II", "SR", "TR"]);
+
+/**
+ * Gera chave única para deduplicação de créditos/carga horária entre itens.
+ * Quando a disciplina avulsa não possui código, usa `__ID__:${item.id}` para evitar colisão.
+ */
+export function chaveDeduplicacaoItem(
+  item: Pick<DisciplinaNoSemestre, "id" | "codigo">
+): string {
+  const cod = item.codigo.trim().toUpperCase();
+  return cod || `__ID__:${item.id}`;
+}
+
+/**
+ * Retorna os códigos efetivamente cumpridos/representados por um item no semestre
+ * (próprio código, se houver, mais equivalências manuais informadas pelo usuário).
+ */
+export function obterCodigosCumpridosPeloItem(
+  item: Pick<DisciplinaNoSemestre, "codigo" | "equivalenciasManuais">
+): string[] {
+  const unicos = new Set<string>();
+  const cod = item.codigo.trim().toUpperCase();
+  if (cod) {
+    unicos.add(cod);
+  }
+  for (const eq of item.equivalenciasManuais ?? []) {
+    const eqNorm = eq.trim().toUpperCase();
+    if (eqNorm) {
+      unicos.add(eqNorm);
+    }
+  }
+  return Array.from(unicos);
+}
+
+/**
+ * Adiciona todos os códigos representados pelo item (código + equivalências manuais) ao conjunto.
+ */
+export function registrarCodigosDoItem(
+  destino: Set<string>,
+  item: Pick<DisciplinaNoSemestre, "codigo" | "equivalenciasManuais">
+): void {
+  for (const cod of obterCodigosCumpridosPeloItem(item)) {
+    destino.add(cod);
+  }
+}
 
 export type StatusDisciplinaFluxo =
   | "APROVADA"
@@ -194,20 +239,28 @@ export function calcularMapaStatus(
   const codigosAprovados = new Set<string>();
   const codigosEmCurso = new Set<string>();
   const codigosPlanejados = new Set<string>();
+  const chavesChAprovadas = new Set<string>();
+  const chavesChEmCurso = new Set<string>();
   let cargaHorariaDisciplinas = 0;
+  let cargaHorariaEmCurso = 0;
 
   for (const sem of semestres) {
     for (const item of sem.disciplinas) {
-      const cod = item.codigo.toUpperCase();
+      const chaveCh = chaveDeduplicacaoItem(item);
       if (MENCOES_APROVADAS.has(item.mencao)) {
-        if (!codigosAprovados.has(cod)) {
-          codigosAprovados.add(cod);
+        registrarCodigosDoItem(codigosAprovados, item);
+        if (!chavesChAprovadas.has(chaveCh)) {
+          chavesChAprovadas.add(chaveCh);
           cargaHorariaDisciplinas += item.creditos * 15;
         }
       } else if (item.mencao === "MATR") {
-        codigosEmCurso.add(cod);
+        registrarCodigosDoItem(codigosEmCurso, item);
+        if (!chavesChAprovadas.has(chaveCh) && !chavesChEmCurso.has(chaveCh)) {
+          chavesChEmCurso.add(chaveCh);
+          cargaHorariaEmCurso += item.creditos * 15;
+        }
       } else if (item.mencao === "PLANEJADA") {
-        codigosPlanejados.add(cod);
+        registrarCodigosDoItem(codigosPlanejados, item);
       }
       // MENCOES_SEM_CREDITO (MI, II, SR, TR) não contam como cumpridas
     }
@@ -218,12 +271,9 @@ export function calcularMapaStatus(
 
   if (configuracao.considerarEmCursoComoAprovadas) {
     for (const cod of codigosEmCurso) {
-      if (!codigosParaPreReq.has(cod)) {
-        codigosParaPreReq.add(cod);
-        const disc = matriz.disciplinas[cod];
-        cargaHorariaParaPreReq += (disc?.creditos ?? 4) * 15;
-      }
+      codigosParaPreReq.add(cod);
     }
+    cargaHorariaParaPreReq += cargaHorariaEmCurso;
   }
 
   const contextoAprovado: ContextoAvaliacao = {
@@ -328,20 +378,24 @@ export function calcularMapaStatusParaSemestreAlvo(
   );
 
   const cumpridosAntesAlvo = new Set<string>();
+  const chavesChAntesAlvo = new Set<string>();
   let chAntesAlvo = cargaHorariaExtrasHoras;
 
   for (let i = 0; i < alvoIdx; i += 1) {
     const sem = ordenados[i];
     for (const item of sem.disciplinas) {
-      const cod = item.codigo.toUpperCase();
+      const chaveCh = chaveDeduplicacaoItem(item);
       const contaParaLiberacao =
         MENCOES_APROVADAS.has(item.mencao) ||
         item.mencao === "PLANEJADA" ||
         (item.mencao === "MATR" && configuracao.considerarEmCursoComoAprovadas);
 
-      if (contaParaLiberacao && !cumpridosAntesAlvo.has(cod)) {
-        cumpridosAntesAlvo.add(cod);
-        chAntesAlvo += item.creditos * 15;
+      if (contaParaLiberacao) {
+        registrarCodigosDoItem(cumpridosAntesAlvo, item);
+        if (!chavesChAntesAlvo.has(chaveCh)) {
+          chavesChAntesAlvo.add(chaveCh);
+          chAntesAlvo += item.creditos * 15;
+        }
       }
     }
   }
@@ -379,6 +433,7 @@ export function validarPreRequisitosPorSemestre(
   const alertas = new Map<string, string[]>();
   const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
   const cumpridosAntes = new Set<string>();
+  const chavesChAntes = new Set<string>();
   let cargaHorariaAntes = 0;
 
   for (const sem of ordenados) {
@@ -386,7 +441,7 @@ export function validarPreRequisitosPorSemestre(
 
     for (const item of sem.disciplinas) {
       if (!MENCOES_SEM_CREDITO.has(item.mencao)) {
-        codigosNoSemestreAtual.add(item.codigo.toUpperCase());
+        registrarCodigosDoItem(codigosNoSemestreAtual, item);
       }
     }
 
@@ -410,7 +465,8 @@ export function validarPreRequisitosPorSemestre(
         continue;
       }
 
-      const disc = matriz.disciplinas[item.codigo.toUpperCase()];
+      const cod = item.codigo.trim().toUpperCase();
+      const disc = cod ? matriz.disciplinas[cod] : undefined;
       if (!disc) {
         continue;
       }
@@ -419,8 +475,8 @@ export function validarPreRequisitosPorSemestre(
 
       if (disc.preRequisitos && !avaliarExpressao(disc.preRequisitos, contextoAntes)) {
         const faltantes = extrairCodigosDaExpressao(disc.preRequisitos).filter(
-          (cod) =>
-            !avaliarExpressao({ tipo: "DISCIPLINA", codigo: cod }, contextoAntes)
+          (codReq) =>
+            !avaliarExpressao({ tipo: "DISCIPLINA", codigo: codReq }, contextoAntes)
         );
         if (faltantes.length > 0) {
           avisosItem.push(`Pré-requisito pendente: ${faltantes.join(", ")}`);
@@ -438,9 +494,10 @@ export function validarPreRequisitosPorSemestre(
 
       if (
         (item.mencao === "PLANEJADA" || item.mencao === "MATR") &&
-        !ofertaCompativelComSemestre(item.codigo, sem.id)
+        cod &&
+        !ofertaCompativelComSemestre(cod, sem.id)
       ) {
-        const regra = obterRegraOfertaSazonal(item.codigo);
+        const regra = obterRegraOfertaSazonal(cod);
         if (regra === 1 || regra === 2) {
           avisosItem.push(`Oferta usual apenas no ${regra}º semestre do ano`);
         }
@@ -458,9 +515,10 @@ export function validarPreRequisitosPorSemestre(
         item.mencao === "MATR" ||
         item.mencao === "PLANEJADA"
       ) {
-        const cod = item.codigo.toUpperCase();
-        if (!cumpridosAntes.has(cod)) {
-          cumpridosAntes.add(cod);
+        const chaveCh = chaveDeduplicacaoItem(item);
+        registrarCodigosDoItem(cumpridosAntes, item);
+        if (!chavesChAntes.has(chaveCh)) {
+          chavesChAntes.add(chaveCh);
           cargaHorariaAntes += item.creditos * 15;
         }
       }

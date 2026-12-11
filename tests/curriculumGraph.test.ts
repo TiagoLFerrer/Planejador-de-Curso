@@ -483,4 +483,91 @@ describe("Grafo Curricular e Status de Fluxograma", () => {
       "Correquisito ausente neste semestre ou anteriores: IFD0179 OU IFD0055",
     ]);
   });
+
+  it("aceita matéria avulsa sem código e considera equivalências manuais em status, pré-requisitos e carga horária", () => {
+    const base = makeMatriz();
+    const matriz: MatrizCurricular = {
+      ...base,
+      disciplinas: {
+        ...base.disciplinas,
+        MAT0025: makeDisc({
+          codigo: "MAT0025",
+          nome: "Cálculo 1",
+          creditos: 6,
+          cargaHoraria: 90,
+          semestreSugerido: 1,
+        }),
+        MAT0026: makeDisc({
+          codigo: "MAT0026",
+          nome: "Cálculo 2",
+          creditos: 6,
+          cargaHoraria: 90,
+          semestreSugerido: 2,
+          preRequisitos: { tipo: "DISCIPLINA", codigo: "MAT0025" },
+        }),
+      },
+    };
+
+    const semestres: SemestreUsuario[] = [
+      {
+        id: "2026.1",
+        ordem: 1,
+        status: "CONCLUIDO",
+        disciplinas: [
+          {
+            id: "av1",
+            codigo: "",
+            nomeManual: "Cálculo Diferencial Externo",
+            creditos: 6,
+            mencao: "APR",
+            categoriaAlvo: "OBRIGATORIA",
+            equivalenciasManuais: ["MAT0025"],
+          },
+          {
+            id: "av2",
+            codigo: "",
+            nomeManual: "Seminário Avulso",
+            creditos: 2,
+            mencao: "APR",
+            categoriaAlvo: "MODULO_LIVRE",
+          },
+        ],
+      },
+      {
+        id: "2026.2",
+        ordem: 2,
+        status: "PLANEJADO",
+        disciplinas: [{ id: "p1", codigo: "MAT0026", creditos: 6, mencao: "PLANEJADA" }],
+      },
+      {
+        id: "2027.1",
+        ordem: 3,
+        status: "PLANEJADO",
+        disciplinas: [],
+      },
+    ];
+
+    const statusGlobal = calcularMapaStatus(matriz, semestres, DEFAULT_CONFIGURACAO);
+    expect(statusGlobal.get("MAT0025")).toBe("APROVADA");
+    expect(statusGlobal.get("MAT0026")).toBe("PLANEJADA");
+
+    const statusAlvo = calcularMapaStatusParaSemestreAlvo(
+      matriz,
+      semestres,
+      "2026.2",
+      DEFAULT_CONFIGURACAO
+    );
+    expect(statusAlvo.get("MAT0025")).toBe("APROVADA");
+
+    // Pré-requisito de MAT0026 em 2026.2 foi satisfeito pela matéria avulsa sem código
+    const alertas = validarPreRequisitosPorSemestre(matriz, semestres);
+    expect(alertas.has("p1")).toBe(false);
+
+    // Duas matérias avulsas sem código não colidem na carga horária acumulada;
+    // av1 com equivalência obrigatória não é duplicada em Módulo Livre
+    const resumo = calcularResumoProgresso(matriz, semestres, [], DEFAULT_CONFIGURACAO);
+    expect(resumo.integralizacao.cargaHorariaAprovada).toBe(120); // (6 + 2) * 15
+    expect(resumo.regulares.aprovadas).toBe(1);
+    expect(resumo.integralizacao.creditosModuloLivreAprovados).toBe(2);
+  });
 });

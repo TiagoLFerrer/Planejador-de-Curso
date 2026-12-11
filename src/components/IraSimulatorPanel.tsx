@@ -432,11 +432,11 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
 
                       <div className="space-y-2.5">
                         {sem.disciplinas.map((item) => {
-                          const codUpper = item.codigo.toUpperCase();
+                          const codUpper = item.codigo.trim().toUpperCase();
                           const nomeDisc =
-                            matriz.disciplinas[codUpper]?.nome ??
+                            (codUpper ? matriz.disciplinas[codUpper]?.nome : undefined) ??
                             item.nomeManual ??
-                            "Disciplina";
+                            "Matéria avulsa";
                           const ehTrancada = item.mencao === "TR";
                           const ehNeutra = MENCOES_SEMPRE_NEUTRAS.has(item.mencao);
                           const override = simulacoes[item.id];
@@ -468,9 +468,15 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1">
-                                <span className="font-mono font-semibold text-slate-100">
-                                  {codUpper}
-                                </span>
+                                {codUpper ? (
+                                  <span className="font-mono font-semibold text-slate-100">
+                                    {codUpper}
+                                  </span>
+                                ) : (
+                                  <span className="rounded border border-dashed border-slate-600 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                    Avulsa
+                                  </span>
+                                )}
                                 <div className="flex items-center gap-1">
                                   {valorSelect && valorSelect !== "IGNORAR" && (
                                     <span
@@ -515,7 +521,7 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                                   </div>
                                   <select
                                     value={valorSelect}
-                                    aria-label={`Menção para IRA de ${codUpper}`}
+                                    aria-label={`Menção para IRA de ${codUpper || nomeDisc}`}
                                     onChange={(e) => {
                                       const val = e.target.value as MencaoUnB | "";
                                       setSimulacoes((prev) => {
