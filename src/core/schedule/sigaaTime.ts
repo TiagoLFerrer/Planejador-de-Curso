@@ -342,3 +342,157 @@ export function gerarCombinacoesSemConflito(
   backtrack(0);
   return resultados;
 }
+
+export interface OpcoesCombinacaoOtima {
+  turnosPermitidos?: Record<TurnoSigaa, boolean>;
+  preferenciaProfessores?: Record<string, string[]>;
+  limite?: number;
+  maxExploradas?: number;
+}
+
+export interface CombinacaoOtima {
+  turmas: TurmaOferta[];
+  pontuacao: number;
+  professoresPreferidosAtendidos: number;
+  janelas: number;
+  diasNaSemana: number;
+}
+
+const INDICE_SLOT_MAP = new Map<string, number>(
+  SLOTS_ORDENADOS_UNB.map((s, idx) => [`${s.turno}${s.periodo}`, idx])
+);
+
+function normalizarNomeProf(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim();
+}
+
+export function turmaCompativelComTurnos(
+  turma: TurmaOferta,
+  turnosPermitidos?: Record<TurnoSigaa, boolean>
+): boolean {
+  if (!turnosPermitidos) {
+    return true;
+  }
+  const slots = decodificarHorarioSigaa(turma.horarioSigaa);
+  if (slots.length === 0) {
+    return true;
+  }
+  return slots.every((s) => Boolean(turnosPermitidos[s.turno]));
+}
+
+function obterIndicePreferenciaProfessor(
+  turma: TurmaOferta,
+  preferencias?: Record<string, string[]>
+): number {
+  if (!preferencias) return -1;
+  const lista = preferencias[turma.codigoDisciplina.toUpperCase()];
+  if (!lista || lista.length === 0) return -1;
+  const profNorm = normalizarNomeProf(turma.professor);
+  return lista.findIndex((p) => {
+    const prefNorm = normalizarNomeProf(p);
+    return prefNorm === profNorm || profNorm.includes(prefNorm);
+  });
+}
+
+function avaliarCombinacaoOtima(
+  turmas: TurmaOferta[],
+  preferencias?: Record<string, string[]>
+): CombinacaoOtima {
+  let professoresPreferidosAtendidos = 0;
+  let bonusOrdemPreferencia = 0;
+
+  const indicesPorDia = new Map<number, number[]>();
+  const diasUsados = new Set<number>();
+
+  for (const turma of turmas) {
+    const idxPref = obterIndicePreferenciaProfessor(turma, preferencias);
+    if (idxPref >= 0) {
+      professoresPreferidosAtendidos += 1;
+      bonusOrdemPreferencia += Math.max(1, 5 - idxPref);
+    }
+
+    for (const slot of decodificarHorarioSigaa(turma.horarioSigaa)) {
+      diasUsados.add(slot.dia);
+      const slotIdx = INDICE_SLOT_MAP.get(`${slot.turno}${slot.periodo}`);
+      if (slotIdx !== undefined) {
+        const arr = indicesPorDia.get(slot.dia) ?? [];
+        arr.push(slotIdx);
+        indicesPorDia.set(slot.dia, arr);
+      }
+    }
+  }
+
+  let janelas = 0;
+  for (const indices of indicesPorDia.values()) {
+    const unicos = Array.from(new Set(indices)).sort((a, b) => a - b);
+    for (let i = 1; i < unicos.length; i += 1) {
+      const gap = unicos[i] - unicos[i - 1] - 1;
+      if (gap > 0) {
+        janelas += gap;
+      }
+    }
+  }
+
+  const diasNaSemana = diasUsados.size;
+  const pontuacao =
+    professoresPreferidosAtendidos * 100 +
+    bonusOrdemPreferencia -
+    janelas * 5 -
+    diasNaSemana * 3;
+
+  return {
+    turmas,
+    pontuacao,
+    professoresPreferidosAtendidos,
+    janelas,
+    diasNaSemana,
+  };
+}
+
+/**
+ * Gera e ranqueia grades sem conflito considerando filtros de turno,
+ * preferência de professores por disciplina e compactação de janelas/dias.
+ */
+export function gerarCombinacoesOtimas(
+  gruposPorDisciplina: TurmaOferta[][],
+  opcoes: OpcoesCombinacaoOtima = {}
+): CombinacaoOtima[] {
+  const {
+    turnosPermitidos,
+    preferenciaProfessores,
+    limite = 25,
+    maxExploradas = 300,
+  } = opcoes;
+
+  if (gruposPorDisciplina.length === 0) {
+    return [];
+  }
+
+  const gruposFiltrados: TurmaOferta[][] = [];
+  for (const grupo of gruposPorDisciplina) {
+    const filtradas = grupo.filter((t) =>
+      turmaCompativelComTurnos(t, turnosPermitidos)
+    );
+    if (filtradas.length === 0) {
+      return [];
+    }
+    const ordenadas = [...filtradas].sort((a, b) => {
+      const pA = obterIndicePreferenciaProfessor(a, preferenciaProfessores);
+      const pB = obterIndicePreferenciaProfessor(b, preferenciaProfessores);
+      const rankA = pA >= 0 ? pA : 999;
+      const rankB = pB >= 0 ? pB : 999;
+      return rankA - rankB;
+    });
+    gruposFiltrados.push(ordenadas);
+  }
+
+  const exploradas = gerarCombinacoesSemConflito(gruposFiltrados, maxExploradas);
+  return exploradas
+    .map((combo) => avaliarCombinacaoOtima(combo, preferenciaProfessores))
+    .sort((a, b) => b.pontuacao - a.pontuacao)
+    .slice(0, limite);
+}

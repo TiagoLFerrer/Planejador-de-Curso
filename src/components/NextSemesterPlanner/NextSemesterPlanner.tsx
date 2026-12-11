@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -10,6 +11,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Star,
   Trash2,
   Wand2,
   X,
@@ -32,8 +34,11 @@ import {
   decodificarHorarioSigaa,
   detectarConflitosGrade,
   DIAS_SIGAA,
-  gerarCombinacoesSemConflito,
+  gerarCombinacoesOtimas,
   SLOTS_ORDENADOS_UNB,
+  turmaCompativelComTurnos,
+  type CombinacaoOtima,
+  type TurnoSigaa,
 } from "../../core/schedule/sigaaTime";
 import { carregarCatalogoOptativas } from "../../services/catalogService";
 import {
@@ -125,6 +130,18 @@ export function NextSemesterPlanner({
     useState<FiltroCategoriaOferta>("TODAS");
   const [filtroDepartamento, setFiltroDepartamento] = useState<string>("TODOS");
   const [apenasPdfsImportados, setApenasPdfsImportados] = useState(false);
+  const [turnosPermitidos, setTurnosPermitidos] = useState<Record<TurnoSigaa, boolean>>({
+    M: true,
+    T: true,
+    N: true,
+  });
+
+  const [disciplinasExpandidas, setDisciplinasExpandidas] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [preferenciaProfessores, setPreferenciaProfessores] = useState<
+    Record<string, string[]>
+  >({});
 
   const [ofertasPdf, setOfertasPdf] = useState<OfertaPdfImportada[]>(() =>
     lerOfertasPdfSalvas()
@@ -133,10 +150,11 @@ export function NextSemesterPlanner({
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const [turmasOferta, setTurmasOferta] = useState<TurmaOferta[]>([]);
+  const [turmasCatalogoPeriodo, setTurmasCatalogoPeriodo] = useState<TurmaOferta[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [turmasSelecionadas, setTurmasSelecionadas] = useState<TurmaOferta[]>([]);
-  const [codigosParaCombinar, setCodigosParaCombinar] = useState<string[]>([]);
-  const [combinacoes, setCombinacoes] = useState<TurmaOferta[][]>([]);
+  const [codigosDesejados, setCodigosDesejados] = useState<string[]>([]);
+  const [combinacoes, setCombinacoes] = useState<CombinacaoOtima[]>([]);
   const [indiceCombinacao, setIndiceCombinacao] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -151,6 +169,20 @@ export function NextSemesterPlanner({
       setOrigem(res.origem);
     });
   }, []);
+
+  useEffect(() => {
+    let ativo = true;
+    carregarTurmasPeriodoSnapshot(periodo)
+      .then((snap) => {
+        if (ativo) setTurmasCatalogoPeriodo(snap.turmas);
+      })
+      .catch(() => {
+        // Ignora erro silenciosamente
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [periodo]);
 
   useEffect(() => {
     let ativo = true;
@@ -249,9 +281,32 @@ export function NextSemesterPlanner({
       .sort((a, b) => a.sigla.localeCompare(b.sigla));
   }, [turmasCombinadas]);
 
+  const todasTurmasSemFiltroBuscaPorCodigo = useMemo(() => {
+    const porCodigo = new Map<string, TurmaOferta[]>();
+    const vistos = new Set<string>();
+    const adicionar = (lista: TurmaOferta[]) => {
+      for (const t of lista) {
+        const cod = t.codigoDisciplina.toUpperCase();
+        const chave = `${cod}|${t.turma}|${t.horarioSigaa}`;
+        if (vistos.has(chave)) continue;
+        vistos.add(chave);
+        const arr = porCodigo.get(cod) ?? [];
+        arr.push(t);
+        porCodigo.set(cod, arr);
+      }
+    };
+    adicionar(ofertasPdf.flatMap((arq) => arq.turmas));
+    adicionar(turmasOferta);
+    adicionar(turmasCatalogoPeriodo);
+    return porCodigo;
+  }, [ofertasPdf, turmasOferta, turmasCatalogoPeriodo]);
+
   const { disciplinasAgrupadas, totalOcultasPorFiltro } = useMemo(() => {
     const mapa = new Map<string, TurmaOferta[]>();
     for (const t of turmasCombinadas) {
+      if (!turmaCompativelComTurnos(t, turnosPermitidos)) {
+        continue;
+      }
       const cod = t.codigoDisciplina.toUpperCase();
       const lista = mapa.get(cod) ?? [];
       lista.push(t);
@@ -316,6 +371,10 @@ export function NextSemesterPlanner({
     }
 
     grupos.sort((a, b) => {
+      const desA = codigosDesejados.includes(a.codigo) ? 0 : 1;
+      const desB = codigosDesejados.includes(b.codigo) ? 0 : 1;
+      if (desA !== desB) return desA - desB;
+
       if (a.ehObrigatoriaPendente !== b.ehObrigatoriaPendente) {
         return a.ehObrigatoriaPendente ? -1 : 1;
       }
@@ -333,11 +392,13 @@ export function NextSemesterPlanner({
     return { disciplinasAgrupadas: grupos, totalOcultasPorFiltro: ocultas };
   }, [
     turmasCombinadas,
+    turnosPermitidos,
     matriz,
     contextoAvaliacao,
     apenasElegiveis,
     filtroCategoria,
     filtroDepartamento,
+    codigosDesejados,
   ]);
 
   const handleImportarPdfs = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -472,26 +533,81 @@ export function NextSemesterPlanner({
     });
   };
 
-  const toggleCombinarCodigo = (codigo: string) => {
-    setCodigosParaCombinar((prev) =>
-      prev.includes(codigo) ? prev.filter((c) => c !== codigo) : [...prev, codigo]
+  const toggleDesejadaCodigo = (codigo: string) => {
+    const up = codigo.toUpperCase();
+    setCodigosDesejados((prev) =>
+      prev.includes(up) ? prev.filter((c) => c !== up) : [...prev, up]
     );
   };
 
-  const handleGerarCombinacoes = () => {
-    const grupos = codigosParaCombinar
-      .map((cod) => disciplinasAgrupadas.find((d) => d.codigo === cod)?.turmas ?? [])
+  const toggleExpandirDisciplina = (codigo: string) => {
+    const up = codigo.toUpperCase();
+    setDisciplinasExpandidas((prev) => {
+      const next = new Set(prev);
+      if (next.has(up)) {
+        next.delete(up);
+      } else {
+        next.add(up);
+      }
+      return next;
+    });
+  };
+
+  const togglePreferenciaProfessor = (codigo: string, professor: string) => {
+    const cod = codigo.toUpperCase();
+    const prof = professor.trim();
+    if (!prof || prof === "A definir") return;
+
+    setPreferenciaProfessores((prev) => {
+      const atuais = prev[cod] ?? [];
+      const existe = atuais.includes(prof);
+      const proxima = existe ? atuais.filter((p) => p !== prof) : [...atuais, prof];
+      if (proxima.length === 0) {
+        const copia = { ...prev };
+        delete copia[cod];
+        return copia;
+      }
+      return { ...prev, [cod]: proxima };
+    });
+  };
+
+  const toggleTurno = (turno: TurnoSigaa) => {
+    setTurnosPermitidos((prev) => {
+      const proximo = { ...prev, [turno]: !prev[turno] };
+      if (!proximo.M && !proximo.T && !proximo.N) {
+        return prev; // Mantém ao menos um turno ativo
+      }
+      return proximo;
+    });
+  };
+
+  const handleGerarCombinacoesOtimas = () => {
+    const grupos = codigosDesejados
+      .map((cod) => todasTurmasSemFiltroBuscaPorCodigo.get(cod.toUpperCase()) ?? [])
       .filter((g) => g.length > 0);
 
-    const geradas = gerarCombinacoesSemConflito(grupos, 25);
+    if (grupos.length !== codigosDesejados.length) {
+      setFeedback(
+        "Uma ou mais matérias desejadas não possuem turmas ofertadas neste período."
+      );
+      return;
+    }
+
+    const geradas = gerarCombinacoesOtimas(grupos, {
+      turnosPermitidos,
+      preferenciaProfessores,
+      limite: 25,
+    });
     setCombinacoes(geradas);
     setIndiceCombinacao(0);
     if (geradas.length > 0) {
-      setTurmasSelecionadas(geradas[0]);
-      setFeedback(`${geradas.length} combinação(ões) sem choque de horário gerada(s).`);
+      setTurmasSelecionadas(geradas[0].turmas);
+      setFeedback(
+        `${geradas.length} grade(s) ótima(s) sugerida(s) para as ${codigosDesejados.length} matérias desejadas.`
+      );
     } else {
       setFeedback(
-        "Não foi possível combinar todas as disciplinas selecionadas sem conflito de horário."
+        "Não foi possível combinar todas as matérias desejadas sem conflito nos turnos selecionados."
       );
     }
   };
@@ -500,7 +616,7 @@ export function NextSemesterPlanner({
     if (combinacoes.length === 0) return;
     const ajustado = (novoIndice + combinacoes.length) % combinacoes.length;
     setIndiceCombinacao(ajustado);
-    setTurmasSelecionadas(combinacoes[ajustado]);
+    setTurmasSelecionadas(combinacoes[ajustado].turmas);
   };
 
   const handleAplicarNoFluxograma = () => {
@@ -678,27 +794,53 @@ export function NextSemesterPlanner({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
-          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-            <input
-              type="checkbox"
-              checked={apenasElegiveis}
-              onChange={(e) => setApenasElegiveis(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
-            />
-            Ocultar bloqueadas / já cursadas
-          </label>
-          {ofertasPdf.length > 0 && (
-            <label className="flex cursor-pointer items-center gap-2 text-sky-300">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex cursor-pointer items-center gap-2 text-slate-300">
               <input
                 type="checkbox"
-                checked={apenasPdfsImportados}
-                onChange={(e) => setApenasPdfsImportados(e.target.checked)}
+                checked={apenasElegiveis}
+                onChange={(e) => setApenasElegiveis(e.target.checked)}
                 className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
               />
-              Mostrar apenas PDFs importados
+              Ocultar bloqueadas / já cursadas
             </label>
-          )}
+            {ofertasPdf.length > 0 && (
+              <label className="flex cursor-pointer items-center gap-2 text-sky-300">
+                <input
+                  type="checkbox"
+                  checked={apenasPdfsImportados}
+                  onChange={(e) => setApenasPdfsImportados(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
+                />
+                Mostrar apenas PDFs importados
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-slate-400">Turnos:</span>
+            {(
+              [
+                { id: "M", label: "Manhã" },
+                { id: "T", label: "Tarde" },
+                { id: "N", label: "Noite" },
+              ] as const
+            ).map((turno) => (
+              <button
+                key={turno.id}
+                type="button"
+                onClick={() => toggleTurno(turno.id)}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  turnosPermitidos[turno.id]
+                    ? "border-sky-500/50 bg-sky-500/20 text-sky-200"
+                    : "border-slate-800 bg-slate-950 text-slate-500 hover:text-slate-300"
+                }`}
+              >
+                {turno.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {ofertasPdf.length > 0 && (
@@ -741,31 +883,80 @@ export function NextSemesterPlanner({
         {/* Coluna Esquerda: Oferta de Disciplinas e Turmas */}
         <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-100">
-              Oferta ({disciplinasAgrupadas.length} disciplinas)
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-slate-100">
+                Oferta ({disciplinasAgrupadas.length} disciplinas)
+              </h3>
+              {disciplinasAgrupadas.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (disciplinasExpandidas.size > 0) {
+                      setDisciplinasExpandidas(new Set());
+                    } else {
+                      setDisciplinasExpandidas(
+                        new Set(disciplinasAgrupadas.slice(0, 80).map((g) => g.codigo))
+                      );
+                    }
+                  }}
+                  className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                >
+                  {disciplinasExpandidas.size > 0 ? "Recolher tudo" : "Expandir tudo"}
+                </button>
+              )}
+            </div>
 
-            {codigosParaCombinar.length > 0 && (
+            {codigosDesejados.length > 0 && (
               <button
                 type="button"
-                onClick={handleGerarCombinacoes}
+                onClick={handleGerarCombinacoesOtimas}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
               >
                 <Wand2 className="h-3.5 w-3.5" />
-                Gerar Grades ({codigosParaCombinar.length})
+                Sugerir Grades Ótimas ({codigosDesejados.length})
               </button>
             )}
           </div>
 
+          {codigosDesejados.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-2 text-[11px]">
+              <span className="text-slate-400">Desejadas:</span>
+              {codigosDesejados.map((cod) => (
+                <span
+                  key={cod}
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-indigo-200"
+                >
+                  {cod}
+                  <button
+                    type="button"
+                    onClick={() => toggleDesejadaCodigo(cod)}
+                    aria-label={`Remover ${cod} das desejadas`}
+                    className="rounded-full p-0.5 hover:bg-indigo-500/30"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
           {combinacoes.length > 0 && (
-            <div className="flex items-center justify-between rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
-              <span>
-                Combinação {indiceCombinacao + 1} de {combinacoes.length}
-              </span>
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
+              <div className="min-w-0">
+                <div className="font-semibold">
+                  Sugestão ótima {indiceCombinacao + 1} de {combinacoes.length}
+                </div>
+                <div className="text-[11px] text-indigo-300/90">
+                  ★ {combinacoes[indiceCombinacao].professoresPreferidosAtendidos} prof.
+                  preferido(s) • {combinacoes[indiceCombinacao].janelas} janela(s) •{" "}
+                  {combinacoes[indiceCombinacao].diasNaSemana} dia(s)
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => navegarCombinacao(indiceCombinacao - 1)}
+                  aria-label="Sugestão anterior"
                   className="rounded p-1 hover:bg-indigo-500/20"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -773,6 +964,7 @@ export function NextSemesterPlanner({
                 <button
                   type="button"
                   onClick={() => navegarCombinacao(indiceCombinacao + 1)}
+                  aria-label="Próxima sugestão"
                   className="rounded p-1 hover:bg-indigo-500/20"
                 >
                   <ChevronRight className="h-4 w-4" />
@@ -809,128 +1001,204 @@ export function NextSemesterPlanner({
             </div>
           ) : disciplinasAgrupadas.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-400">
-              Nenhuma turma encontrada para os filtros atuais. Experimente buscar pelo nome ou
-              código da disciplina, desmarcar o filtro de elegibilidade ou importar um PDF de
-              oferta.
+              Nenhuma turma encontrada para os filtros atuais. Experimente ajustar os turnos,
+              buscar pelo nome/código ou importar um PDF de oferta.
             </p>
           ) : (
-            <div className="max-h-[640px] space-y-3 overflow-y-auto pr-1">
-              {disciplinasAgrupadas.slice(0, 80).map((grupo) => (
-                <div
-                  key={grupo.codigo}
-                  className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono font-bold text-slate-100">
-                          {grupo.codigo}
-                        </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                          {grupo.creditos} cr
-                        </span>
-                        {grupo.categoria === "OBRIGATORIA" && (
-                          <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-300">
-                            Obrigatória
-                          </span>
-                        )}
-                        {grupo.categoria === "OPTATIVA" && (
-                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-300">
-                            Optativa
-                          </span>
-                        )}
-                        {grupo.status === "ELEGIVEL" && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            Elegível
-                          </span>
-                        )}
-                        {grupo.status === "JA_CURSADA" && (
-                          <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300">
-                            Já cursada
-                          </span>
-                        )}
-                        {grupo.status === "BLOQUEADA" && (
-                          <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
-                            Falta pré-requisito
-                          </span>
-                        )}
-                        {grupo.status === "EXTERNA" && (
-                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
-                            Módulo Livre
-                          </span>
-                        )}
-                        {formatarRegraOfertaSazonal(grupo.codigo) && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
-                            {formatarRegraOfertaSazonal(grupo.codigo)}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 font-medium text-slate-200">{grupo.nome}</p>
-                      {grupo.motivoBloqueio && (
-                        <p className="mt-0.5 text-[11px] text-rose-300/90">
-                          Requer: {grupo.motivoBloqueio}
-                        </p>
-                      )}
-                    </div>
+            <div className="max-h-[640px] space-y-2 overflow-y-auto pr-1">
+              {disciplinasAgrupadas.slice(0, 80).map((grupo) => {
+                const expandida = disciplinasExpandidas.has(grupo.codigo);
+                const turmaEscolhida = turmasSelecionadas.find(
+                  (t) => t.codigoDisciplina.toUpperCase() === grupo.codigo
+                );
+                const prefsGrupo = preferenciaProfessores[grupo.codigo] ?? [];
+                const desejada = codigosDesejados.includes(grupo.codigo);
 
-                    <label
-                      className="flex cursor-pointer items-center gap-1 text-[11px] text-indigo-300"
-                      title="Incluir no gerador automático de combinações"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={codigosParaCombinar.includes(grupo.codigo)}
-                        onChange={() => toggleCombinarCodigo(grupo.codigo)}
-                        className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-indigo-500"
-                      />
-                      Combinar
-                    </label>
-                  </div>
-
-                  <div className="mt-2 space-y-1.5">
-                    {grupo.turmas.map((turma, idx) => {
-                      const ativa = turmasSelecionadas.some(
-                        (s) =>
-                          s.codigoDisciplina === turma.codigoDisciplina &&
-                          s.turma === turma.turma &&
-                          s.horarioSigaa === turma.horarioSigaa
-                      );
-                      return (
-                        <button
-                          key={`${turma.codigoDisciplina}_${turma.turma}_${turma.horarioSigaa}_${idx}`}
-                          type="button"
-                          onClick={() => alternarTurma(turma)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
-                            ativa
-                              ? "border-sky-500 bg-sky-500/20 text-sky-100"
-                              : "border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700"
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold">T{turma.turma}</span> •{" "}
-                            <span className="truncate">{turma.professor}</span>
-                            {turma.local && (
-                              <span className="ml-1 text-slate-400">({turma.local})</span>
+                return (
+                  <div
+                    key={grupo.codigo}
+                    className={`rounded-xl border text-xs transition ${
+                      turmaEscolhida
+                        ? "border-sky-500/50 bg-slate-950"
+                        : "border-slate-800 bg-slate-950/80"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 p-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandirDisciplina(grupo.codigo)}
+                        aria-expanded={expandida}
+                        className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                      >
+                        {expandida ? (
+                          <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                        ) : (
+                          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-bold text-slate-100">
+                              {grupo.codigo}
+                            </span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              {grupo.creditos} cr
+                            </span>
+                            <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              {grupo.turmas.length}{" "}
+                              {grupo.turmas.length === 1 ? "turma" : "turmas"}
+                            </span>
+                            {grupo.categoria === "OBRIGATORIA" && (
+                              <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                                Obrigatória
+                              </span>
                             )}
-                            {turma.origemPdf && (
-                              <span className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-semibold text-sky-300">
-                                PDF
+                            {grupo.categoria === "OPTATIVA" && (
+                              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                                Optativa
+                              </span>
+                            )}
+                            {grupo.status === "ELEGIVEL" && (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                Elegível
+                              </span>
+                            )}
+                            {grupo.status === "JA_CURSADA" && (
+                              <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                Já cursada
+                              </span>
+                            )}
+                            {grupo.status === "BLOQUEADA" && (
+                              <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
+                                Falta pré-req
+                              </span>
+                            )}
+                            {formatarRegraOfertaSazonal(grupo.codigo) && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                {formatarRegraOfertaSazonal(grupo.codigo)}
+                              </span>
+                            )}
+                            {prefsGrupo.length > 0 && (
+                              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                ★ {prefsGrupo.length} pref.
+                              </span>
+                            )}
+                            {turmaEscolhida && (
+                              <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+                                T{turmaEscolhida.turma} ({turmaEscolhida.horarioSigaa})
                               </span>
                             )}
                           </div>
-                          <span className="shrink-0 font-mono font-semibold text-sky-300">
-                            {turma.horarioSigaa || "A definir"}
-                          </span>
-                        </button>
-                      );
-                    })}
+                          <p className="mt-1 font-medium text-slate-200">{grupo.nome}</p>
+                          {grupo.motivoBloqueio && (
+                            <p className="mt-0.5 text-[11px] text-rose-300/90">
+                              Requer: {grupo.motivoBloqueio}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+
+                      <label
+                        className="flex shrink-0 cursor-pointer items-center gap-1 pt-0.5 text-[11px] text-indigo-300"
+                        title="Marcar como matéria desejada para sugerir grades ótimas"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={desejada}
+                          onChange={() => toggleDesejadaCodigo(grupo.codigo)}
+                          className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-indigo-500"
+                        />
+                        Desejar
+                      </label>
+                    </div>
+
+                    {expandida && (
+                      <div className="space-y-1.5 border-t border-slate-800/80 px-3 pb-3 pt-2">
+                        {grupo.turmas.map((turma, idx) => {
+                          const ativa = turmasSelecionadas.some(
+                            (s) =>
+                              s.codigoDisciplina === turma.codigoDisciplina &&
+                              s.turma === turma.turma &&
+                              s.horarioSigaa === turma.horarioSigaa
+                          );
+                          const ehProfPreferido = prefsGrupo.includes(
+                            turma.professor.trim()
+                          );
+                          const podePreferirProf =
+                            turma.professor.trim().length > 0 &&
+                            turma.professor.trim() !== "A definir";
+
+                          return (
+                            <div
+                              key={`${turma.codigoDisciplina}_${turma.turma}_${turma.horarioSigaa}_${idx}`}
+                              className="flex items-center gap-1.5"
+                            >
+                              {podePreferirProf && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    togglePreferenciaProfessor(
+                                      grupo.codigo,
+                                      turma.professor
+                                    )
+                                  }
+                                  title={
+                                    ehProfPreferido
+                                      ? "Remover professor preferido"
+                                      : "Marcar professor como preferido"
+                                  }
+                                  aria-label={`Preferir professor ${turma.professor}`}
+                                  className={`shrink-0 rounded-lg border p-1.5 transition ${
+                                    ehProfPreferido
+                                      ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                                      : "border-slate-800 bg-slate-900/70 text-slate-500 hover:text-amber-300"
+                                  }`}
+                                >
+                                  <Star
+                                    className="h-3.5 w-3.5"
+                                    fill={ehProfPreferido ? "currentColor" : "none"}
+                                  />
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => alternarTurma(turma)}
+                                className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                  ativa
+                                    ? "border-sky-500 bg-sky-500/20 text-sky-100"
+                                    : "border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-semibold">T{turma.turma}</span> •{" "}
+                                  <span className="truncate">{turma.professor}</span>
+                                  {turma.local && (
+                                    <span className="ml-1 text-slate-400">
+                                      ({turma.local})
+                                    </span>
+                                  )}
+                                  {turma.origemPdf && (
+                                    <span className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-semibold text-sky-300">
+                                      PDF
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 font-mono font-semibold text-sky-300">
+                                  {turma.horarioSigaa || "A definir"}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {disciplinasAgrupadas.length > 80 && (
                 <p className="py-2 text-center text-[11px] text-slate-400">
-                  Exibindo 80 de {disciplinasAgrupadas.length} disciplinas. Refine a busca acima
-                  para filtrar outras matérias.
+                  Exibindo 80 de {disciplinasAgrupadas.length} disciplinas. Refine a busca
+                  acima para filtrar outras matérias.
                 </p>
               )}
             </div>

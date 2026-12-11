@@ -12,7 +12,6 @@ import { usePlanStore } from "../store/usePlanStore";
 import type {
   CatalogoCursos,
   CatalogoOptativas,
-  DisciplinaNoSemestre,
   MatrizCurricular,
   OptativaGlobal,
 } from "../types/curriculum";
@@ -24,8 +23,6 @@ interface ElectivesPanelProps {
   semestreAlvoInicial?: string;
   onChangeSemestreAlvo?: (semestreId: string) => void;
 }
-
-type EscopoBuscaOptativa = "TODAS_UNB" | "MEU_CURSO" | "MODULO_LIVRE";
 
 function stripAccentsLower(text: string): string {
   return text
@@ -50,11 +47,10 @@ export function ElectivesPanel({
   const [catalogoOptativas, setCatalogoOptativas] = useState<CatalogoOptativas | null>(
     null
   );
-  const [carregandoOptativas, setCarregandoOptativas] = useState(true);
-  const [erroOptativas, setErroOptativas] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
 
   const [busca, setBusca] = useState("");
-  const [escopo, setEscopo] = useState<EscopoBuscaOptativa>("TODAS_UNB");
   const [cursoOrigemFiltro, setCursoOrigemFiltro] = useState("TODOS");
   const [limiteExibicao, setLimiteExibicao] = useState(60);
 
@@ -77,22 +73,22 @@ export function ElectivesPanel({
 
   useEffect(() => {
     let ativo = true;
-    setCarregandoOptativas(true);
+    setCarregando(true);
     carregarCatalogoOptativas()
       .then((dados) => {
-        if (ativo) {
-          setCatalogoOptativas(dados);
-        }
+        if (ativo) setCatalogoOptativas(dados);
       })
       .catch((err: unknown) => {
         if (ativo) {
-          setErroOptativas(
-            err instanceof Error ? err.message : "Erro ao carregar optativas da UnB."
+          setErro(
+            err instanceof Error
+              ? err.message
+              : "Erro ao carregar catálogo de Módulo Livre da UnB."
           );
         }
       })
       .finally(() => {
-        if (ativo) setCarregandoOptativas(false);
+        if (ativo) setCarregando(false);
       });
     return () => {
       ativo = false;
@@ -123,56 +119,22 @@ export function ElectivesPanel({
     return map;
   }, [catalogoCursos]);
 
-  // Junta optativas do índice global + eventuais optativas da matriz atual
-  const todasOptativasUnificadas = useMemo(() => {
-    const mapa = new Map<string, OptativaGlobal>();
-
+  // Apenas matérias de OUTROS cursos (fora da matriz atual) configuram Módulo Livre
+  const todasModuloLivre = useMemo(() => {
+    const lista: OptativaGlobal[] = [];
     for (const item of catalogoOptativas?.optativas ?? []) {
-      mapa.set(item.codigo.toUpperCase(), item);
-    }
-
-    for (const disc of Object.values(matriz.disciplinas)) {
-      if (disc.natureza !== "OPTATIVA") continue;
-      const cod = disc.codigo.toUpperCase();
-      const existente = mapa.get(cod);
-      if (existente) {
-        if (!existente.cursos.includes(matriz.codigoCurso)) {
-          mapa.set(cod, {
-            ...existente,
-            cursos: [...existente.cursos, matriz.codigoCurso],
-          });
-        }
-      } else {
-        mapa.set(cod, {
-          codigo: cod,
-          nome: disc.nome,
-          creditos: disc.creditos,
-          cargaHoraria: disc.cargaHoraria,
-          isExtensao: disc.isExtensao,
-          isEstagio: disc.isEstagio,
-          cursos: [matriz.codigoCurso],
-        });
+      const cod = item.codigo.toUpperCase();
+      if (matriz.disciplinas[cod]) {
+        continue;
       }
+      lista.push(item);
     }
-
-    return Array.from(mapa.values()).sort((a, b) => a.codigo.localeCompare(b.codigo));
+    return lista.sort((a, b) => a.codigo.localeCompare(b.codigo));
   }, [catalogoOptativas, matriz]);
 
   const resultadosFiltrados = useMemo(() => {
     const termo = stripAccentsLower(busca.trim());
-
-    return todasOptativasUnificadas.filter((item) => {
-      const discMatriz = matriz.disciplinas[item.codigo];
-      const ehOptativaDoCurso = discMatriz?.natureza === "OPTATIVA";
-      const ehObrigatoriaDoCurso = discMatriz?.natureza === "OBRIGATORIA";
-      const ehModuloLivre = !ehOptativaDoCurso && !ehObrigatoriaDoCurso;
-
-      if (escopo === "MEU_CURSO" && !ehOptativaDoCurso) {
-        return false;
-      }
-      if (escopo === "MODULO_LIVRE" && !ehModuloLivre) {
-        return false;
-      }
+    return todasModuloLivre.filter((item) => {
       if (cursoOrigemFiltro !== "TODOS" && !item.cursos.includes(cursoOrigemFiltro)) {
         return false;
       }
@@ -184,11 +146,11 @@ export function ElectivesPanel({
         stripAccentsLower(item.nome).includes(termo)
       );
     });
-  }, [todasOptativasUnificadas, busca, escopo, cursoOrigemFiltro, matriz]);
+  }, [todasModuloLivre, busca, cursoOrigemFiltro]);
 
   useEffect(() => {
     setLimiteExibicao(60);
-  }, [busca, escopo, cursoOrigemFiltro]);
+  }, [busca, cursoOrigemFiltro]);
 
   const garantirSemestreDestino = (): string => {
     const alvo = semestres.find((s) => s.id === semestreAlvo);
@@ -201,32 +163,16 @@ export function ElectivesPanel({
     return criado;
   };
 
-  const handleAdicionarOptativaGlobal = (item: OptativaGlobal) => {
+  const handleAdicionarModuloLivre = (item: OptativaGlobal) => {
     const destino = garantirSemestreDestino();
-    const discMatriz = matriz.disciplinas[item.codigo];
-    let categoriaAlvo: NonNullable<DisciplinaNoSemestre["categoriaAlvo"]> = "MODULO_LIVRE";
-
-    if (discMatriz?.natureza === "OPTATIVA") {
-      categoriaAlvo = "OPTATIVA";
-    } else if (discMatriz?.natureza === "OBRIGATORIA") {
-      categoriaAlvo = discMatriz.isExtensao ? "EXTENSAO" : "OBRIGATORIA";
-    }
-
     adicionarDisciplinaNoSemestre(destino, {
       codigo: item.codigo,
-      nomeManual: discMatriz ? undefined : item.nome,
-      creditos: discMatriz?.creditos ?? item.creditos,
+      nomeManual: item.nome,
+      creditos: item.creditos,
       mencao: situacaoParaMencao(situacaoInicial),
-      categoriaAlvo,
+      categoriaAlvo: "MODULO_LIVRE",
     });
-
-    const rotuloCat =
-      categoriaAlvo === "OPTATIVA"
-        ? "Optativa"
-        : categoriaAlvo === "MODULO_LIVRE"
-          ? "Módulo Livre"
-          : "Obrigatória";
-    setFeedback(`${item.codigo} adicionada em ${destino} como ${rotuloCat}.`);
+    setFeedback(`${item.codigo} adicionada em ${destino} como Módulo Livre.`);
   };
 
   const handleAdicionarLivreManual = (e: FormEvent) => {
@@ -245,18 +191,6 @@ export function ElectivesPanel({
     setNomeManual("");
   };
 
-  const pctOpt =
-    matriz.creditosOptativosMinimos > 0
-      ? Math.min(
-          100,
-          Math.round(
-            (resumo.integralizacao.creditosOptativosAprovados /
-              matriz.creditosOptativosMinimos) *
-              100
-          )
-        )
-      : 100;
-
   const pctLivre =
     matriz.creditosModuloLivreMinimos > 0
       ? Math.min(
@@ -269,9 +203,12 @@ export function ElectivesPanel({
         )
       : 100;
 
-  const cursosDisponiveisParaFiltro = useMemo(
-    () => (catalogoCursos?.cursos ?? []).filter((c) => c.possuiDados),
-    [catalogoCursos]
+  const outrosCursosUnB = useMemo(
+    () =>
+      (catalogoCursos?.cursos ?? []).filter(
+        (c) => c.possuiDados && c.codigoCurso !== matriz.codigoCurso
+      ),
+    [catalogoCursos, matriz.codigoCurso]
   );
 
   return (
@@ -280,44 +217,26 @@ export function ElectivesPanel({
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <p>
           Aviso: devido às variações nas ofertas semestrais, nem sempre será possível cursar
-          todas as matérias optativas e de módulo livre exatamente como planejadas. Monte seu
-          planejamento majoritariamente em volta das disciplinas obrigatórias.
+          todas as matérias de módulo livre exatamente como planejadas. Monte seu planejamento
+          majoritariamente em volta das obrigatórias (as optativas da sua matriz ficam na aba
+          principal do Fluxograma).
         </p>
       </div>
 
-      <section className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Meta de Optativas da Matriz</span>
-            <span className="font-semibold text-sky-300">{pctOpt}%</span>
-          </div>
-          <p className="mt-1 text-xl font-bold text-slate-100">
-            {resumo.integralizacao.creditosOptativosAprovados}
-            <span className="ml-1 text-sm font-normal text-slate-400">
-              / {matriz.creditosOptativosMinimos} créditos mínimos (
-              {matriz.creditosOptativosMinimos * 15}h)
-            </span>
-          </p>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-            <div className="h-full bg-sky-500" style={{ width: `${pctOpt}%` }} />
-          </div>
+      <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex items-center justify-between text-xs text-slate-400">
+          <span>Módulo Livre / Eletivos (Matérias de Outros Cursos da UnB)</span>
+          <span className="font-semibold text-purple-300">{pctLivre}%</span>
         </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Módulo Livre / Eletivos (inclui Optativas de Outros Cursos)</span>
-            <span className="font-semibold text-purple-300">{pctLivre}%</span>
-          </div>
-          <p className="mt-1 text-xl font-bold text-slate-100">
-            {resumo.integralizacao.creditosModuloLivreAprovados}
-            <span className="ml-1 text-sm font-normal text-slate-400">
-              / {matriz.creditosModuloLivreMinimos} créditos (máx. eletivos{" "}
-              {matriz.creditosModuloLivreMinimos * 15}h)
-            </span>
-          </p>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-            <div className="h-full bg-purple-500" style={{ width: `${pctLivre}%` }} />
-          </div>
+        <p className="mt-1 text-xl font-bold text-slate-100">
+          {resumo.integralizacao.creditosModuloLivreAprovados}
+          <span className="ml-1 text-sm font-normal text-slate-400">
+            / {matriz.creditosModuloLivreMinimos} créditos (máx. eletivos{" "}
+            {matriz.creditosModuloLivreMinimos * 15}h)
+          </span>
+        </p>
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="h-full bg-purple-500" style={{ width: `${pctLivre}%` }} />
         </div>
       </section>
 
@@ -360,63 +279,48 @@ export function ElectivesPanel({
       </section>
 
       <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <BookMarked className="h-5 w-5 text-sky-400" />
-            <div>
-              <h3 className="text-sm font-semibold text-slate-100">
-                Pesquisa Global de Matérias Optativas da UnB (
-                {todasOptativasUnificadas.length.toLocaleString("pt-BR")} disponíveis)
-              </h3>
-              <p className="text-xs text-slate-400">
-                Optativas da sua matriz contam como <strong>Optativa</strong>; optativas de
-                outros cursos da UnB são adicionadas automaticamente como{" "}
-                <strong>Módulo Livre</strong>.
-              </p>
-            </div>
+        <div className="flex items-center gap-2">
+          <BookMarked className="h-5 w-5 text-purple-400" />
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100">
+              Catálogo de Módulo Livre da UnB (
+              {todasModuloLivre.length.toLocaleString("pt-BR")} matérias de outros cursos)
+            </h3>
+            <p className="text-xs text-slate-400">
+              Qualquer disciplina fora da sua matriz conta como <strong>Módulo Livre</strong>.
+            </p>
           </div>
         </div>
 
-        {erroOptativas && (
+        {erro && (
           <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-            {erroOptativas}
+            {erro}
           </p>
         )}
 
         <div className="grid gap-3 md:grid-cols-12">
-          <div className="relative md:col-span-5">
+          <div className="relative md:col-span-7">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar em todos os cursos por código ou nome (ex: MAT0080, IA, Direito)..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              placeholder="Buscar por código ou nome (ex: MUS0001, IA, Direito, Filosofia)..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-purple-500 focus:outline-none"
             />
           </div>
 
-          <div className="md:col-span-3">
-            <select
-              value={escopo}
-              onChange={(e) => setEscopo(e.target.value as EscopoBuscaOptativa)}
-              aria-label="Escopo das optativas"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-            >
-              <option value="TODAS_UNB">Todas as optativas da UnB</option>
-              <option value="MEU_CURSO">Apenas optativas do meu curso</option>
-              <option value="MODULO_LIVRE">Apenas Módulo Livre (outros cursos)</option>
-            </select>
-          </div>
-
-          <div className="md:col-span-4">
+          <div className="md:col-span-5">
             <select
               value={cursoOrigemFiltro}
               onChange={(e) => setCursoOrigemFiltro(e.target.value)}
-              aria-label="Filtrar por curso de origem"
+              aria-label="Filtrar por outro curso da UnB"
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
             >
-              <option value="TODOS">Todos os cursos da UnB ({cursosDisponiveisParaFiltro.length})</option>
-              {cursosDisponiveisParaFiltro.map((c) => (
+              <option value="TODOS">
+                Todos os outros cursos da UnB ({outrosCursosUnB.length})
+              </option>
+              {outrosCursosUnB.map((c) => (
                 <option key={c.codigoCurso} value={c.codigoCurso}>
                   {c.nome} • {c.grau} • {c.turno}
                 </option>
@@ -425,23 +329,19 @@ export function ElectivesPanel({
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-400">
-          <span>
-            {carregandoOptativas
-              ? "Carregando catálogo global de optativas..."
-              : `${resultadosFiltrados.length.toLocaleString("pt-BR")} matéria(s) encontrada(s)`}
-          </span>
+        <div className="text-xs text-slate-400">
+          {carregando
+            ? "Carregando disciplinas de outros cursos da UnB..."
+            : `${resultadosFiltrados.length.toLocaleString("pt-BR")} matéria(s) encontrada(s)`}
         </div>
 
         <div className="grid max-h-[460px] gap-2.5 overflow-y-auto pr-1 md:grid-cols-2">
           {resultadosFiltrados.slice(0, limiteExibicao).map((item) => {
-            const discMatriz = matriz.disciplinas[item.codigo];
-            const ehOptativaDoCurso = discMatriz?.natureza === "OPTATIVA";
-            const ehObrigatoriaDoCurso = discMatriz?.natureza === "OBRIGATORIA";
             const primeirosCursos = item.cursos
               .slice(0, 2)
               .map((cid) => nomesCursosPorId.get(cid) ?? cid);
             const restantes = Math.max(0, item.cursos.length - 2);
+            const regraSazonal = formatarRegraOfertaSazonal(item.codigo);
 
             return (
               <div
@@ -456,31 +356,19 @@ export function ElectivesPanel({
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                       {item.creditos} cr ({item.cargaHoraria}h)
                     </span>
-                    {ehOptativaDoCurso && (
-                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                        Optativa do curso
-                      </span>
-                    )}
-                    {ehObrigatoriaDoCurso && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                        Obrigatória do curso
-                      </span>
-                    )}
-                    {!ehOptativaDoCurso && !ehObrigatoriaDoCurso && (
-                      <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
-                        Módulo Livre
-                      </span>
-                    )}
-                    {formatarRegraOfertaSazonal(item.codigo) && (
+                    <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+                      Módulo Livre
+                    </span>
+                    {regraSazonal && (
                       <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
-                        {formatarRegraOfertaSazonal(item.codigo)}
+                        {regraSazonal}
                       </span>
                     )}
                   </div>
                   <p className="truncate font-medium text-slate-200">{item.nome}</p>
                   {primeirosCursos.length > 0 && (
                     <p className="truncate text-[10px] text-slate-400">
-                      Optativa em: {primeirosCursos.join(", ")}
+                      Ofertada em: {primeirosCursos.join(", ")}
                       {restantes > 0 ? ` +${restantes} curso(s)` : ""}
                     </p>
                   )}
@@ -488,21 +376,11 @@ export function ElectivesPanel({
 
                 <button
                   type="button"
-                  onClick={() => handleAdicionarOptativaGlobal(item)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white ${
-                    ehOptativaDoCurso
-                      ? "bg-sky-600 hover:bg-sky-500"
-                      : ehObrigatoriaDoCurso
-                        ? "bg-emerald-600 hover:bg-emerald-500"
-                        : "bg-purple-600 hover:bg-purple-500"
-                  }`}
+                  onClick={() => handleAdicionarModuloLivre(item)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {ehOptativaDoCurso
-                    ? "Optativa"
-                    : ehObrigatoriaDoCurso
-                      ? "Obrig."
-                      : "Mód. Livre"}
+                  Mód. Livre
                 </button>
               </div>
             );
@@ -514,7 +392,7 @@ export function ElectivesPanel({
             <button
               type="button"
               onClick={() => setLimiteExibicao((n) => n + 60)}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-4 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-4 py-1.5 text-xs font-medium text-purple-300 hover:border-purple-500"
             >
               Mostrar mais ({resultadosFiltrados.length - limiteExibicao} restantes)
             </button>

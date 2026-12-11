@@ -203,4 +203,57 @@ describe("Store do Plano Curricular (usePlanStore)", () => {
     store.removerDisciplinaDoSemestre("2025.1", discId);
     expect(usePlanStore.getState().semestres[0].disciplinas).toHaveLength(0);
   });
+
+  it("gerencia múltiplos cenários de fluxograma com isolamento e exportação/importação", () => {
+    const store = usePlanStore.getState();
+    store.limparTodosOsDados();
+
+    expect(usePlanStore.getState().cenarioAtivoId).toBe("principal");
+    expect(usePlanStore.getState().cenarios).toHaveLength(1);
+    expect(usePlanStore.getState().cenarios?.[0]?.nome).toBe("Plano Principal");
+
+    // Cria semestre no plano principal
+    store.adicionarSemestre({ id: "2025.1" });
+    expect(usePlanStore.getState().semestres).toHaveLength(1);
+
+    // Duplica o cenário atual
+    const idDuplicado = store.criarCenario("Plano B", { duplicarAtual: true });
+    expect(usePlanStore.getState().cenarioAtivoId).toBe(idDuplicado);
+    expect(usePlanStore.getState().cenarios).toHaveLength(2);
+    expect(usePlanStore.getState().semestres).toHaveLength(1);
+
+    // Altera apenas o cenário duplicado e verifica isolamento ao voltar ao principal
+    store.adicionarSemestre({ id: "2025.2" });
+    expect(usePlanStore.getState().semestres).toHaveLength(2);
+
+    store.selecionarCenario("principal");
+    expect(usePlanStore.getState().cenarioAtivoId).toBe("principal");
+    expect(usePlanStore.getState().semestres).toHaveLength(1);
+
+    // Cria cenário em branco
+    const idBranco = store.criarCenario("Do Zero", { duplicarAtual: false });
+    expect(usePlanStore.getState().cenarioAtivoId).toBe(idBranco);
+    expect(usePlanStore.getState().semestres).toHaveLength(0);
+
+    // Renomeia cenário
+    store.renomearCenario(idBranco, "Plano Alternativo");
+    expect(
+      usePlanStore.getState().cenarios?.find((c) => c.id === idBranco)?.nome
+    ).toBe("Plano Alternativo");
+
+    // Exporta e reimporta preservando múltiplos cenários
+    const jsonExportado = store.exportarPlanoJson();
+    store.limparTodosOsDados();
+    expect(usePlanStore.getState().cenarios).toHaveLength(1);
+
+    store.importarPlanoJson(jsonExportado);
+    expect(usePlanStore.getState().cenarios).toHaveLength(3);
+
+    // Remove cenários até sobrar 1; o último não pode ser removido
+    store.removerCenario(idBranco);
+    store.removerCenario(idDuplicado);
+    expect(usePlanStore.getState().cenarios).toHaveLength(1);
+    store.removerCenario("principal");
+    expect(usePlanStore.getState().cenarios).toHaveLength(1);
+  });
 });

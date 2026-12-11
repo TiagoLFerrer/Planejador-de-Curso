@@ -7,6 +7,7 @@ import type {
 } from "../core/pdf/sigaaPdfParser";
 import type {
   AtividadeExtracurricular,
+  CenarioFluxograma,
   ConfiguracaoOtimizacao,
   DisciplinaNoSemestre,
   EstadoPlanoUsuario,
@@ -170,12 +171,62 @@ export interface PlanActions {
     periodo: string,
     disciplinas: Omit<DisciplinaNoSemestre, "id">[]
   ) => string;
+  selecionarCenario: (cenarioId: string) => void;
+  criarCenario: (nome?: string, opcoes?: { duplicarAtual?: boolean }) => string;
+  renomearCenario: (cenarioId: string, novoNome: string) => void;
+  removerCenario: (cenarioId: string) => void;
   exportarPlanoJson: () => string;
   importarPlanoJson: (rawJson: string) => { ok: true } | { ok: false; erro: string };
   limparTodosOsDados: () => void;
 }
 
 export type PlanStore = EstadoPlanoUsuario & PlanActions;
+
+const CENARIO_PRINCIPAL_ID = "principal";
+
+function clonarCenarioDados(
+  semestres: SemestreUsuario[],
+  atividadesExtras: AtividadeExtracurricular[]
+): { semestres: SemestreUsuario[]; atividadesExtras: AtividadeExtracurricular[] } {
+  return {
+    semestres: semestres.map((s) => ({
+      ...s,
+      disciplinas: s.disciplinas.map((d) => ({ ...d })),
+    })),
+    atividadesExtras: atividadesExtras.map((a) => ({ ...a })),
+  };
+}
+
+function garantirCenariosSincronizados(state: Pick<
+  EstadoPlanoUsuario,
+  "semestres" | "atividadesExtras" | "cenarios" | "cenarioAtivoId"
+>): { cenarios: CenarioFluxograma[]; cenarioAtivoId: string } {
+  const baseCenarios =
+    state.cenarios && state.cenarios.length > 0
+      ? state.cenarios
+      : [
+          {
+            id: CENARIO_PRINCIPAL_ID,
+            nome: "Plano Principal",
+            ...clonarCenarioDados(state.semestres, state.atividadesExtras),
+          },
+        ];
+
+  const ativoExiste =
+    state.cenarioAtivoId && baseCenarios.some((c) => c.id === state.cenarioAtivoId);
+  const cenarioAtivoId = ativoExiste ? state.cenarioAtivoId! : baseCenarios[0].id;
+
+  const sincronizados = baseCenarios.map((cen) =>
+    cen.id === cenarioAtivoId
+      ? {
+          ...cen,
+          ...clonarCenarioDados(state.semestres, state.atividadesExtras),
+        }
+      : cen
+  );
+
+  return { cenarios: sincronizados, cenarioAtivoId };
+}
 
 const INITIAL_DATA: EstadoPlanoUsuario = {
   versaoSchema: 1,
@@ -184,6 +235,15 @@ const INITIAL_DATA: EstadoPlanoUsuario = {
   semestres: [],
   atividadesExtras: [],
   configuracao: { ...DEFAULT_CONFIGURACAO },
+  cenarioAtivoId: CENARIO_PRINCIPAL_ID,
+  cenarios: [
+    {
+      id: CENARIO_PRINCIPAL_ID,
+      nome: "Plano Principal",
+      semestres: [],
+      atividadesExtras: [],
+    },
+  ],
 };
 
 export const usePlanStore = create<PlanStore>()(
@@ -672,8 +732,110 @@ export const usePlanStore = create<PlanStore>()(
         return periodoLimpo;
       },
 
+      selecionarCenario: (cenarioId) =>
+        set((state) => {
+          const { cenarios, cenarioAtivoId } = garantirCenariosSincronizados(state);
+          if (cenarioId === cenarioAtivoId) {
+            return { cenarios, cenarioAtivoId };
+          }
+          const destino = cenarios.find((c) => c.id === cenarioId);
+          if (!destino) {
+            return { cenarios, cenarioAtivoId };
+          }
+          const dadosDestino = clonarCenarioDados(
+            destino.semestres,
+            destino.atividadesExtras
+          );
+          return {
+            cenarios,
+            cenarioAtivoId: destino.id,
+            semestres: reindexarSemestres(dadosDestino.semestres),
+            atividadesExtras: dadosDestino.atividadesExtras,
+          };
+        }),
+
+      criarCenario: (nome, opcoes) => {
+        const state = get();
+        const { cenarios } = garantirCenariosSincronizados(state);
+        const novoId = generateId("flux");
+        const nomeLimpo =
+          nome?.trim() || `Alternativo ${cenarios.length}`;
+        const duplicar = opcoes?.duplicarAtual ?? false;
+
+        const novosSemestres: SemestreUsuario[] = duplicar
+          ? state.semestres.map((s) => ({
+              ...s,
+              disciplinas: s.disciplinas.map((d) => ({
+                ...d,
+                id: generateId("disc"),
+              })),
+            }))
+          : [];
+
+        const novasExtras: AtividadeExtracurricular[] = duplicar
+          ? state.atividadesExtras.map((e) => ({
+              ...e,
+              id: generateId("extra"),
+            }))
+          : [];
+
+        const novoCenario: CenarioFluxograma = {
+          id: novoId,
+          nome: nomeLimpo,
+          ...clonarCenarioDados(novosSemestres, novasExtras),
+        };
+
+        set({
+          cenarios: [...cenarios, novoCenario],
+          cenarioAtivoId: novoId,
+          semestres: reindexarSemestres(novosSemestres),
+          atividadesExtras: novasExtras,
+        });
+        return novoId;
+      },
+
+      renomearCenario: (cenarioId, novoNome) =>
+        set((state) => {
+          const limpo = novoNome.trim();
+          if (!limpo) return state;
+          const { cenarios, cenarioAtivoId } = garantirCenariosSincronizados(state);
+          return {
+            cenarioAtivoId,
+            cenarios: cenarios.map((c) =>
+              c.id === cenarioId ? { ...c, nome: limpo } : c
+            ),
+          };
+        }),
+
+      removerCenario: (cenarioId) =>
+        set((state) => {
+          const { cenarios, cenarioAtivoId } = garantirCenariosSincronizados(state);
+          if (cenarios.length <= 1) {
+            return state;
+          }
+          const restantes = cenarios.filter((c) => c.id !== cenarioId);
+          if (restantes.length === cenarios.length) {
+            return state;
+          }
+          if (cenarioId !== cenarioAtivoId) {
+            return { cenarios: restantes, cenarioAtivoId };
+          }
+          const proximo = restantes[0];
+          const dadosProximo = clonarCenarioDados(
+            proximo.semestres,
+            proximo.atividadesExtras
+          );
+          return {
+            cenarios: restantes,
+            cenarioAtivoId: proximo.id,
+            semestres: reindexarSemestres(dadosProximo.semestres),
+            atividadesExtras: dadosProximo.atividadesExtras,
+          };
+        }),
+
       exportarPlanoJson: () => {
         const s = get();
+        const { cenarios, cenarioAtivoId } = garantirCenariosSincronizados(s);
         const snapshot: EstadoPlanoUsuario = {
           versaoSchema: s.versaoSchema,
           codigoCurso: s.codigoCurso,
@@ -681,6 +843,8 @@ export const usePlanStore = create<PlanStore>()(
           semestres: s.semestres,
           atividadesExtras: s.atividadesExtras,
           configuracao: s.configuracao,
+          cenarios,
+          cenarioAtivoId,
         };
         return JSON.stringify(snapshot, null, 2);
       },
@@ -698,12 +862,25 @@ export const usePlanStore = create<PlanStore>()(
             return { ok: false, erro: "Campo obrigatório 'configuracao' ausente ou inválido." };
           }
 
+          const semestresLimpos = reindexarSemestres(parsed.semestres);
+          const extrasLimpos = Array.isArray(parsed.atividadesExtras)
+            ? parsed.atividadesExtras
+            : [];
+          const { cenarios, cenarioAtivoId } = garantirCenariosSincronizados({
+            semestres: semestresLimpos,
+            atividadesExtras: extrasLimpos,
+            cenarios: Array.isArray(parsed.cenarios) ? parsed.cenarios : undefined,
+            cenarioAtivoId: parsed.cenarioAtivoId,
+          });
+
           set({
             versaoSchema: typeof parsed.versaoSchema === "number" ? parsed.versaoSchema : 1,
             codigoCurso: parsed.codigoCurso ?? null,
             codigoMatriz: parsed.codigoMatriz ?? null,
-            semestres: reindexarSemestres(parsed.semestres),
-            atividadesExtras: Array.isArray(parsed.atividadesExtras) ? parsed.atividadesExtras : [],
+            semestres: semestresLimpos,
+            atividadesExtras: extrasLimpos,
+            cenarios,
+            cenarioAtivoId,
             configuracao: {
               ...DEFAULT_CONFIGURACAO,
               ...parsed.configuracao,
@@ -722,19 +899,33 @@ export const usePlanStore = create<PlanStore>()(
         set({
           ...INITIAL_DATA,
           configuracao: { ...DEFAULT_CONFIGURACAO },
+          cenarioAtivoId: CENARIO_PRINCIPAL_ID,
+          cenarios: [
+            {
+              id: CENARIO_PRINCIPAL_ID,
+              nome: "Plano Principal",
+              semestres: [],
+              atividadesExtras: [],
+            },
+          ],
         }),
     }),
     {
       name: PLAN_STORAGE_KEY,
       storage: createJSONStorage(createSafeStorage),
-      partialize: (state) => ({
-        versaoSchema: state.versaoSchema,
-        codigoCurso: state.codigoCurso,
-        codigoMatriz: state.codigoMatriz,
-        semestres: state.semestres,
-        atividadesExtras: state.atividadesExtras,
-        configuracao: state.configuracao,
-      }),
+      partialize: (state) => {
+        const { cenarios, cenarioAtivoId } = garantirCenariosSincronizados(state);
+        return {
+          versaoSchema: state.versaoSchema,
+          codigoCurso: state.codigoCurso,
+          codigoMatriz: state.codigoMatriz,
+          semestres: state.semestres,
+          atividadesExtras: state.atividadesExtras,
+          configuracao: state.configuracao,
+          cenarios,
+          cenarioAtivoId,
+        };
+      },
     }
   )
 );

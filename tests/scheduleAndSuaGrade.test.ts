@@ -3,8 +3,10 @@ import { gerarCalendarioIcs } from "../src/core/schedule/icsExporter";
 import {
   decodificarHorarioSigaa,
   detectarConflitosGrade,
+  gerarCombinacoesOtimas,
   gerarCombinacoesSemConflito,
   haConflitoHorario,
+  turmaCompativelComTurnos,
 } from "../src/core/schedule/sigaaTime";
 import {
   expandirTurmasCompactas,
@@ -151,5 +153,71 @@ describe("Horários SIGAA, Combinações, Sua Grade UnB e .ics", () => {
     const buscaCalculo = filtrarTurmasPorTermo(expandidas, "calculo", "2027.1");
     expect(buscaCalculo).toHaveLength(1);
     expect(buscaCalculo[0].codigoDisciplina).toBe("MAT0025");
+  });
+});
+
+describe("Sugestão ótima e filtro de turnos", () => {
+  const criarTurma = (
+    codigoDisciplina: string,
+    turma: string,
+    horarioSigaa: string,
+    professor: string
+  ): TurmaOferta => ({
+    codigoDisciplina,
+    nomeDisciplina: codigoDisciplina,
+    turma,
+    professor,
+    horarioSigaa,
+    vagasTotais: 40,
+    vagasOcupadas: 10,
+    local: "ICC",
+    periodo: "2027.1",
+  });
+
+  it("filtra turmas pelos turnos permitidos", () => {
+    const matutina = criarTurma("MAT0025", "A", "24M12", "Prof. Manhã");
+    const vespertina = criarTurma("MAT0025", "B", "24T34", "Prof. Tarde");
+    const noturna = criarTurma("MAT0025", "C", "24N12", "Prof. Noite");
+
+    expect(
+      turmaCompativelComTurnos(matutina, { M: true, T: false, N: false })
+    ).toBe(true);
+    expect(
+      turmaCompativelComTurnos(vespertina, { M: true, T: false, N: false })
+    ).toBe(false);
+    expect(
+      turmaCompativelComTurnos(noturna, { M: false, T: false, N: true })
+    ).toBe(true);
+  });
+
+  it("prioriza professores preferidos e minimiza janelas e dias na semana", () => {
+    const a1 = criarTurma("CIC0004", "01", "24M12", "Profa. Alice");
+    const a2 = criarTurma("CIC0004", "02", "24M12", "Prof. Bob");
+
+    const bSemJanela = criarTurma("MAT0025", "01", "24M34", "Prof. Carlos");
+    const bComJanela = criarTurma("MAT0025", "02", "35T56", "Prof. Carlos");
+
+    const combinacoes = gerarCombinacoesOtimas(
+      [
+        [a1, a2],
+        [bSemJanela, bComJanela],
+      ],
+      {
+        preferenciaProfessores: {
+          CIC0004: ["Profa. Alice"],
+        },
+        turnosPermitidos: { M: true, T: true, N: true },
+      }
+    );
+
+    expect(combinacoes.length).toBeGreaterThan(0);
+    const melhor = combinacoes[0];
+    expect(melhor.professoresPreferidosAtendidos).toBe(1);
+    expect(melhor.janelas).toBe(0);
+    expect(melhor.diasNaSemana).toBe(2);
+    expect(melhor.turmas.map((t) => `${t.codigoDisciplina}-${t.turma}`)).toEqual([
+      "CIC0004-01",
+      "MAT0025-01",
+    ]);
   });
 });

@@ -158,6 +158,13 @@ export interface ConfiguracaoOtimizacao {
   maxCreditosPorSemestre: number;
 }
 
+export interface CenarioFluxograma {
+  id: string;
+  nome: string;
+  semestres: SemestreUsuario[];
+  atividadesExtras: AtividadeExtracurricular[];
+}
+
 export interface EstadoPlanoUsuario {
   versaoSchema: number;
   codigoCurso: string | null;
@@ -165,6 +172,8 @@ export interface EstadoPlanoUsuario {
   semestres: SemestreUsuario[];
   atividadesExtras: AtividadeExtracurricular[];
   configuracao: ConfiguracaoOtimizacao;
+  cenarios?: CenarioFluxograma[];
+  cenarioAtivoId?: string;
 }
 
 // ==========================================

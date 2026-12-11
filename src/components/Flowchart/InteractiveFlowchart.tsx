@@ -1,15 +1,24 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BookMarked,
   Calendar,
+  Copy,
   Eye,
   EyeOff,
   FileUp,
   GitBranch,
   Lock,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -42,16 +51,13 @@ import {
 } from "../../core/curriculum/statusHelpers";
 import { formatarExpressao } from "../../core/prerequisites/evaluator";
 import { gerarCalendarioIcs } from "../../core/schedule/icsExporter";
-import { carregarCatalogoOptativas } from "../../services/catalogService";
 import { usePlanStore } from "../../store/usePlanStore";
 import type {
   CatalogoCursos,
-  CatalogoOptativas,
   DisciplinaMatriz,
   ExpressaoLogica,
   MatrizCurricular,
   MencaoUnB,
-  OptativaGlobal,
   SemestreUsuario,
 } from "../../types/curriculum";
 import { ElectivesPanel } from "../ElectivesPanel";
@@ -110,6 +116,8 @@ export function InteractiveFlowchart({
   const semestres = usePlanStore((s) => s.semestres);
   const atividadesExtras = usePlanStore((s) => s.atividadesExtras);
   const configuracao = usePlanStore((s) => s.configuracao);
+  const cenarios = usePlanStore((s) => s.cenarios);
+  const cenarioAtivoId = usePlanStore((s) => s.cenarioAtivoId);
 
   const adicionarSemestre = usePlanStore((s) => s.adicionarSemestre);
   const atualizarSemestre = usePlanStore((s) => s.atualizarSemestre);
@@ -128,8 +136,13 @@ export function InteractiveFlowchart({
   const removerDisciplinaDoSemestre = usePlanStore((s) => s.removerDisciplinaDoSemestre);
   const preencherComFluxoOficial = usePlanStore((s) => s.preencherComFluxoOficial);
   const alternarOmissaoManual = usePlanStore((s) => s.alternarOmissaoManual);
+  const selecionarCenario = usePlanStore((s) => s.selecionarCenario);
+  const criarCenario = usePlanStore((s) => s.criarCenario);
+  const renomearCenario = usePlanStore((s) => s.renomearCenario);
+  const removerCenario = usePlanStore((s) => s.removerCenario);
 
   const [subAba, setSubAba] = useState<"FLUXOGRAMA" | "OPTATIVAS">("FLUXOGRAMA");
+  const [menuNovoCenarioAberto, setMenuNovoCenarioAberto] = useState(false);
   const [codigoFocado, setCodigoFocado] = useState<string | null>(null);
   const [codigoFixado, setCodigoFixado] = useState<string | null>(null);
   const [modoSetas, setModoSetas] = useState<"FOCADA" | "TODAS" | "OCULTAR">("FOCADA");
@@ -139,30 +152,87 @@ export function InteractiveFlowchart({
   );
   const [semestreAlvoAlocacao, setSemestreAlvoAlocacao] = useState<string>("");
 
-  // Tabela integrada de Optativas & Módulo Livre no Fluxograma
-  const [catalogoOptativas, setCatalogoOptativas] = useState<CatalogoOptativas | null>(
-    null
-  );
+  // Busca na tabela de optativas da matriz dentro do Fluxograma
   const [buscaOptativas, setBuscaOptativas] = useState("");
-  const [escopoOptTabela, setEscopoOptTabela] = useState<"MEU_CURSO" | "TODAS_UNB">(
-    "MEU_CURSO"
-  );
+
+  // Arraste horizontal com o mouse no Fluxograma
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isDraggingScroll, setIsDraggingScroll] = useState(false);
+  const dragInfoRef = useRef({
+    ativo: false,
+    startX: 0,
+    startScrollLeft: 0,
+    arrastou: false,
+  });
 
   useEffect(() => {
-    let ativo = true;
-    carregarCatalogoOptativas()
-      .then((dados) => {
-        if (ativo) setCatalogoOptativas(dados);
-      })
-      .catch(() => {
-        // Falha silenciosa; ainda exibe optativas da matriz atual
-      });
-    return () => {
-      ativo = false;
+    if (!isDraggingScroll) {
+      return;
+    }
+    const handleMouseMove = (event: MouseEvent) => {
+      const container = containerRef.current;
+      if (!container || !dragInfoRef.current.ativo) return;
+      const dx = event.clientX - dragInfoRef.current.startX;
+      if (Math.abs(dx) > 5) {
+        dragInfoRef.current.arrastou = true;
+      }
+      container.scrollLeft = dragInfoRef.current.startScrollLeft - dx;
     };
-  }, []);
+    const handleMouseUp = () => {
+      dragInfoRef.current.ativo = false;
+      setIsDraggingScroll(false);
+      // Limpa o flag após o ciclo de click caso o mouseup ocorra fora
+      setTimeout(() => {
+        dragInfoRef.current.arrastou = false;
+      }, 40);
+    };
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isDraggingScroll]);
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const handleContainerMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, input, select, option, textarea, a, label")
+    ) {
+      return;
+    }
+    const container = containerRef.current;
+    if (!container) return;
+    dragInfoRef.current = {
+      ativo: true,
+      startX: event.clientX,
+      startScrollLeft: container.scrollLeft,
+      arrastou: false,
+    };
+    setIsDraggingScroll(true);
+  };
+
+  const handleContainerClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (dragInfoRef.current.arrastou) {
+      event.stopPropagation();
+      event.preventDefault();
+      dragInfoRef.current.arrastou = false;
+    }
+  };
+
+  const listaCenarios = useMemo(() => {
+    if (cenarios && cenarios.length > 0) {
+      return cenarios;
+    }
+    return [{ id: cenarioAtivoId ?? "principal", nome: "Plano Principal" }];
+  }, [cenarios, cenarioAtivoId]);
+
+  const cenarioAtual = useMemo(
+    () => listaCenarios.find((c) => c.id === cenarioAtivoId) ?? listaCenarios[0],
+    [listaCenarios, cenarioAtivoId]
+  );
+
   const [setas, setSetas] = useState<SetaSvg[]>([]);
 
   const codigoAtivo = codigoFixado ?? codigoFocado;
@@ -260,55 +330,23 @@ export function InteractiveFlowchart({
     return listas;
   }, [matriz, statusPorCodigoAlvo]);
 
-  const optativasTabelaFiltradas = useMemo(() => {
-    const mapa = new Map<string, OptativaGlobal>();
-    for (const disc of Object.values(matriz.disciplinas)) {
-      if (disc.natureza !== "OPTATIVA") continue;
-      const cod = disc.codigo.toUpperCase();
-      mapa.set(cod, {
-        codigo: cod,
-        nome: disc.nome,
-        creditos: disc.creditos,
-        cargaHoraria: disc.cargaHoraria,
-        isExtensao: disc.isExtensao,
-        isEstagio: disc.isEstagio,
-        cursos: [matriz.codigoCurso],
-      });
-    }
-    if (escopoOptTabela === "TODAS_UNB") {
-      for (const item of catalogoOptativas?.optativas ?? []) {
-        const cod = item.codigo.toUpperCase();
-        if (!mapa.has(cod)) {
-          mapa.set(cod, item);
-        }
-      }
-    }
-
+  const optativasCursoFiltradas = useMemo(() => {
     const termo = stripAccentsLower(buscaOptativas.trim());
-    return Array.from(mapa.values())
-      .filter((item) => {
-        const discMatriz = matriz.disciplinas[item.codigo];
-        if (escopoOptTabela === "MEU_CURSO" && discMatriz?.natureza !== "OPTATIVA") {
-          return false;
-        }
-        if (discMatriz?.natureza === "OBRIGATORIA") {
+    return Object.values(matriz.disciplinas)
+      .filter((disc) => {
+        if (disc.natureza !== "OPTATIVA") {
           return false;
         }
         if (!termo) {
           return true;
         }
         return (
-          item.codigo.toLowerCase().includes(termo) ||
-          stripAccentsLower(item.nome).includes(termo)
+          disc.codigo.toLowerCase().includes(termo) ||
+          stripAccentsLower(disc.nome).includes(termo)
         );
       })
-      .sort((a, b) => {
-        const optA = matriz.disciplinas[a.codigo]?.natureza === "OPTATIVA" ? 0 : 1;
-        const optB = matriz.disciplinas[b.codigo]?.natureza === "OPTATIVA" ? 0 : 1;
-        if (optA !== optB) return optA - optB;
-        return a.codigo.localeCompare(b.codigo);
-      });
-  }, [matriz, catalogoOptativas, buscaOptativas, escopoOptTabela]);
+      .sort((a, b) => a.codigo.localeCompare(b.codigo));
+  }, [matriz, buscaOptativas]);
 
   const statusPorCodigoParaModal = useMemo(() => {
     if (!modalSemestreId) {
@@ -472,26 +510,39 @@ export function InteractiveFlowchart({
     });
   };
 
-  const handleAlocarOptativaTabela = (item: OptativaGlobal) => {
+  const handleAlocarOptativaTabela = (disc: DisciplinaMatriz) => {
     let destino = semestreParaAlocar;
     if (!destino) {
       destino = adicionarSemestre({ status: "PLANEJADO" });
       setSemestreAlvoAlocacao(destino);
     }
-    const discMatriz = matriz.disciplinas[item.codigo];
     adicionarDisciplinaNoSemestre(destino, {
-      codigo: item.codigo,
-      nomeManual: discMatriz ? undefined : item.nome,
-      creditos: discMatriz?.creditos ?? item.creditos,
+      codigo: disc.codigo,
+      creditos: disc.creditos,
       mencao: "PLANEJADA",
-      categoriaAlvo: discMatriz?.natureza === "OPTATIVA" ? "OPTATIVA" : "MODULO_LIVRE",
+      categoriaAlvo: "OPTATIVA",
     });
+  };
+
+  const handleRenomearCenario = () => {
+    if (!cenarioAtual) return;
+    const novo = window.prompt("Nome do fluxograma:", cenarioAtual.nome);
+    if (novo && novo.trim()) {
+      renomearCenario(cenarioAtual.id, novo.trim());
+    }
+  };
+
+  const handleRemoverCenario = () => {
+    if (!cenarioAtual || listaCenarios.length <= 1) return;
+    if (window.confirm(`Excluir o fluxograma "${cenarioAtual.nome}"?`)) {
+      removerCenario(cenarioAtual.id);
+    }
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2.5">
-        <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setSubAba("FLUXOGRAMA")}
@@ -502,28 +553,96 @@ export function InteractiveFlowchart({
             }`}
           >
             <GitBranch className="h-3.5 w-3.5" />
-            Fluxograma e Semestres
+            Fluxograma
           </button>
           <button
             type="button"
             onClick={() => setSubAba("OPTATIVAS")}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               subAba === "OPTATIVAS"
-                ? "bg-sky-600 text-white"
+                ? "bg-purple-600 text-white"
                 : "border border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
             }`}
           >
             <BookMarked className="h-3.5 w-3.5" />
-            Optativas &amp; Módulo Livre
+            Módulo Livre
           </button>
         </div>
 
-        {semestreParaAlocar && (
-          <span className="text-[11px] text-slate-400">
-            Semestre alvo selecionado:{" "}
-            <strong className="text-sky-300">{semestreParaAlocar}</strong>
-          </span>
-        )}
+        <div className="relative flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-slate-400">Cenário:</span>
+          <select
+            value={cenarioAtual?.id ?? ""}
+            onChange={(e) => selecionarCenario(e.target.value)}
+            aria-label="Selecionar fluxograma"
+            className="max-w-[180px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-100"
+          >
+            {listaCenarios.map((cen) => (
+              <option key={cen.id} value={cen.id}>
+                {cen.nome}
+              </option>
+            ))}
+          </select>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuNovoCenarioAberto((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/20"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Novo
+            </button>
+            {menuNovoCenarioAberto && (
+              <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-slate-700 bg-slate-900 p-1 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    criarCenario(undefined, { duplicarAtual: true });
+                    setMenuNovoCenarioAberto(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  <Copy className="h-3.5 w-3.5 text-sky-400" />
+                  Duplicar atual
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    criarCenario(undefined, { duplicarAtual: false });
+                    setMenuNovoCenarioAberto(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5 text-emerald-400" />
+                  Novo em branco
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleRenomearCenario}
+            title="Renomear fluxograma atual"
+            aria-label="Renomear fluxograma"
+            className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+
+          {listaCenarios.length > 1 && (
+            <button
+              type="button"
+              onClick={handleRemoverCenario}
+              title="Excluir fluxograma atual"
+              aria-label="Excluir fluxograma"
+              className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {subAba === "OPTATIVAS" ? (
@@ -545,8 +664,8 @@ export function InteractiveFlowchart({
                 Fluxograma Interativo (Do 1º Semestre ao Planejado)
               </h2>
               <p className="text-xs text-slate-400">
-                Passe o mouse ou clique em qualquer matéria para destacar pré-requisitos e
-                disciplinas destravadas.
+                Arraste para os lados para navegar entre semestres; clique em uma matéria para
+                destacar pré-requisitos.
               </p>
             </div>
           </div>
@@ -655,7 +774,14 @@ export function InteractiveFlowchart({
             </div>
           </div>
         ) : (
-          <div ref={containerRef} className="relative overflow-x-auto pb-3">
+          <div
+            ref={containerRef}
+            onMouseDown={handleContainerMouseDown}
+            onClickCapture={handleContainerClickCapture}
+            className={`relative overflow-x-auto overscroll-x-contain pb-3 flowchart-scroll ${
+              isDraggingScroll ? "cursor-grabbing select-none" : "cursor-grab"
+            }`}
+          >
             {setas.length > 0 && (
               <svg
                 className="pointer-events-none absolute inset-0 z-10 h-full w-full"
@@ -1327,7 +1453,7 @@ export function InteractiveFlowchart({
             <BookMarked className="h-4 w-4 text-sky-400" />
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                Optativas &amp; Módulo Livre ({optativasTabelaFiltradas.length} disponíveis)
+                Optativas do Curso ({optativasCursoFiltradas.length})
               </h3>
               <p className="text-[11px] text-slate-400">
                 Busque por nome ou código para alocar diretamente em{" "}
@@ -1351,24 +1477,12 @@ export function InteractiveFlowchart({
               />
             </div>
 
-            <select
-              value={escopoOptTabela}
-              onChange={(e) =>
-                setEscopoOptTabela(e.target.value as "MEU_CURSO" | "TODAS_UNB")
-              }
-              aria-label="Escopo da tabela de optativas"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-            >
-              <option value="MEU_CURSO">Optativas da matriz</option>
-              <option value="TODAS_UNB">Todas da UnB (Optativas + Módulo Livre)</option>
-            </select>
-
             <button
               type="button"
               onClick={() => setSubAba("OPTATIVAS")}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500"
+              className="rounded-lg border border-purple-500/40 bg-purple-500/10 px-2.5 py-1.5 text-xs font-medium text-purple-300 hover:bg-purple-500/20"
             >
-              Abrir filtros avançados
+              Explorar Módulo Livre →
             </button>
           </div>
         </div>
@@ -1386,46 +1500,44 @@ export function InteractiveFlowchart({
                 <th className="px-3 py-2">Código</th>
                 <th className="px-3 py-2">Disciplina</th>
                 <th className="px-3 py-2">Créditos</th>
-                <th className="px-3 py-2">Tipo / Situação</th>
+                <th className="px-3 py-2">Situação</th>
                 <th className="px-3 py-2 text-right">Ação</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 bg-slate-950/50">
-              {optativasTabelaFiltradas.slice(0, 60).map((item) => {
-                const discMatriz = matriz.disciplinas[item.codigo];
-                const ehOptativaMatriz = discMatriz?.natureza === "OPTATIVA";
-                const st = statusPorCodigoAlvo.get(item.codigo);
-                const regraSazonal = formatarRegraOfertaSazonal(item.codigo);
+              {optativasCursoFiltradas.slice(0, 60).map((disc) => {
+                const cod = disc.codigo.toUpperCase();
+                const st = statusPorCodigoAlvo.get(cod);
+                const regraSazonal = formatarRegraOfertaSazonal(cod);
 
                 return (
-                  <tr key={item.codigo} className="hover:bg-slate-900/70">
+                  <tr key={cod} className="hover:bg-slate-900/70">
                     <td className="px-3 py-2 font-mono font-semibold text-slate-100">
-                      {item.codigo}
+                      {cod}
                     </td>
                     <td className="px-3 py-2 text-slate-200">
-                      <div>{item.nome}</div>
-                      {discMatriz?.preRequisitos && (
+                      <div>{disc.nome}</div>
+                      {disc.preRequisitos && (
                         <div className="text-[10px] text-slate-400">
-                          Pré: {formatarExpressao(discMatriz.preRequisitos)}
+                          Pré: {formatarExpressao(disc.preRequisitos)}
                         </div>
                       )}
                     </td>
                     <td className="px-3 py-2 text-slate-300">
-                      {item.creditos} cr ({item.cargaHoraria}h)
+                      {disc.creditos} cr ({disc.cargaHoraria}h)
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex flex-wrap gap-1">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                            ehOptativaMatriz
-                              ? "bg-sky-500/15 text-sky-300"
-                              : "bg-purple-500/15 text-purple-300"
-                          }`}
-                        >
-                          {ehOptativaMatriz ? "Optativa" : "Módulo Livre"}
-                        </span>
                         {st && (
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              st === "DISPONIVEL"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : st === "BLOQUEADA"
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-slate-800 text-slate-300"
+                            }`}
+                          >
                             {st}
                           </span>
                         )}
@@ -1439,7 +1551,7 @@ export function InteractiveFlowchart({
                     <td className="px-3 py-2 text-right">
                       <button
                         type="button"
-                        onClick={() => handleAlocarOptativaTabela(item)}
+                        onClick={() => handleAlocarOptativaTabela(disc)}
                         className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500"
                       >
                         <Plus className="h-3 w-3" />
@@ -1449,20 +1561,22 @@ export function InteractiveFlowchart({
                   </tr>
                 );
               })}
-              {optativasTabelaFiltradas.length === 0 && (
+              {optativasCursoFiltradas.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-400">
-                    Nenhuma optativa encontrada para &quot;{buscaOptativas}&quot;.
+                    {buscaOptativas
+                      ? `Nenhuma optativa da matriz encontrada para "${buscaOptativas}".`
+                      : "Esta matriz não possui optativas cadastradas."}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-        {optativasTabelaFiltradas.length > 60 && (
+        {optativasCursoFiltradas.length > 60 && (
           <p className="text-[11px] text-slate-400">
-            Exibindo as 60 primeiras de {optativasTabelaFiltradas.length} matérias. Use a busca
-            acima para localizar uma disciplina específica.
+            Exibindo as 60 primeiras de {optativasCursoFiltradas.length} optativas. Use a
+            busca acima para localizar uma disciplina específica.
           </p>
         )}
       </section>
