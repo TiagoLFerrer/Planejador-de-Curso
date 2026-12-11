@@ -10,6 +10,7 @@ import {
   EyeOff,
   FileUp,
   GitBranch,
+  GripVertical,
   Link2,
   Lock,
   Pencil,
@@ -154,6 +155,11 @@ export function InteractiveFlowchart({
     semestreId: string;
     item: DisciplinaNoSemestre;
   } | null>(null);
+  const [itemArrastado, setItemArrastado] = useState<{
+    semestreOrigemId: string;
+    itemId: string;
+  } | null>(null);
+  const [semestreDestinoHover, setSemestreDestinoHover] = useState<string | null>(null);
   const [abaPendentes, setAbaPendentes] = useState<"DISPONIVEL" | "BLOQUEADA" | "OMITIDA">(
     "DISPONIVEL"
   );
@@ -868,18 +874,88 @@ export function InteractiveFlowchart({
                     ? integralizacaoPorSemestre.get(sem.id)
                     : undefined;
                 const ehAlvoAlocacao = !bloqueado && semestreParaAlocar === sem.id;
+                const ehDestinoDropValido =
+                  Boolean(itemArrastado) &&
+                  !bloqueado &&
+                  itemArrastado?.semestreOrigemId !== sem.id;
+                const estaSobreDrop =
+                  ehDestinoDropValido && semestreDestinoHover === sem.id;
 
                 return (
                   <div
                     key={sem.id}
+                    onDragOver={(e) => {
+                      if (!itemArrastado) return;
+                      // Auto-scroll horizontal próximo às bordas durante o arraste
+                      const container = containerRef.current;
+                      if (container) {
+                        const rect = container.getBoundingClientRect();
+                        if (e.clientX - rect.left < 80) {
+                          container.scrollLeft -= 14;
+                        } else if (rect.right - e.clientX < 80) {
+                          container.scrollLeft += 14;
+                        }
+                      }
+                      if (bloqueado || itemArrastado.semestreOrigemId === sem.id) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (semestreDestinoHover !== sem.id) {
+                        setSemestreDestinoHover(sem.id);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setSemestreDestinoHover((prev) =>
+                          prev === sem.id ? null : prev
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (bloqueado) return;
+                      e.preventDefault();
+                      let payload = itemArrastado;
+                      if (!payload) {
+                        try {
+                          const raw = e.dataTransfer.getData("application/json");
+                          if (raw) {
+                            payload = JSON.parse(raw) as {
+                              semestreOrigemId: string;
+                              itemId: string;
+                            };
+                          }
+                        } catch {
+                          payload = null;
+                        }
+                      }
+                      if (payload && payload.semestreOrigemId !== sem.id) {
+                        moverDisciplinaEntreSemestres(
+                          payload.semestreOrigemId,
+                          sem.id,
+                          payload.itemId
+                        );
+                      }
+                      setItemArrastado(null);
+                      setSemestreDestinoHover(null);
+                    }}
                     className={`flex w-72 shrink-0 flex-col rounded-xl border p-3 transition ${
-                      ehAlvoAlocacao
-                        ? "border-sky-500/60 bg-slate-950/95 ring-1 ring-sky-500/40"
-                        : bloqueado
-                          ? "border-slate-800/80 bg-slate-950/70"
-                          : "border-slate-800 bg-slate-950/90"
+                      estaSobreDrop
+                        ? "border-sky-400 bg-sky-950/35 ring-2 ring-sky-400/60"
+                        : ehDestinoDropValido
+                          ? "border-dashed border-sky-500/45 bg-slate-950/90"
+                          : ehAlvoAlocacao
+                            ? "border-sky-500/60 bg-slate-950/95 ring-1 ring-sky-500/40"
+                            : bloqueado
+                              ? "border-slate-800/80 bg-slate-950/70"
+                              : "border-slate-800 bg-slate-950/90"
                     }`}
                   >
+                    {estaSobreDrop && (
+                      <div className="mb-2 rounded-md bg-sky-500/20 px-2 py-1 text-center text-[11px] font-semibold text-sky-200">
+                        Solte aqui para mover para {sem.id}
+                      </div>
+                    )}
                     <div className="mb-3 space-y-2 border-b border-slate-800 pb-2.5">
                       <div className="flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1.5">
@@ -1042,6 +1118,7 @@ export function InteractiveFlowchart({
                         const discMatriz = codUpper
                           ? matriz.disciplinas[codUpper]
                           : undefined;
+                        const ehAvulsa = !discMatriz;
                         const equivalenciasManuais = (item.equivalenciasManuais ?? [])
                           .map((c) => c.trim().toUpperCase())
                           .filter(Boolean);
@@ -1053,6 +1130,9 @@ export function InteractiveFlowchart({
                           ? estaOmitida(discMatriz, configuracao)
                           : false;
                         const alertas = alertasPreReq.get(item.id);
+                        const estaSendoArrastada =
+                          itemArrastado?.itemId === item.id &&
+                          itemArrastado?.semestreOrigemId === sem.id;
 
                         const ehFocada = Boolean(
                           codigoAtivo && codigosCard.includes(codigoAtivo)
@@ -1100,18 +1180,55 @@ export function InteractiveFlowchart({
                             }}
                             className={`cursor-pointer rounded-lg border p-2.5 text-xs transition-all ${estiloCardPorMencao(
                               item.mencao
-                            )} ${destaqueClasse} ${omitida ? "opacity-55" : ""}`}
+                            )} ${destaqueClasse} ${omitida ? "opacity-55" : ""} ${
+                              estaSendoArrastada ? "opacity-45 ring-2 ring-sky-400/70" : ""
+                            }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              {codUpper ? (
-                                <span className="font-mono font-semibold text-slate-100">
-                                  {codUpper}
-                                </span>
-                              ) : (
-                                <span className="rounded border border-dashed border-slate-600 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                                  Avulsa
-                                </span>
-                              )}
+                              <div className="flex items-center gap-1">
+                                {!bloqueado && (
+                                  <span
+                                    draggable
+                                    data-drag-handle="true"
+                                    title="Arrastar matéria para outro semestre"
+                                    aria-label={`Arrastar ${labelAria}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onDragStart={(e) => {
+                                      e.stopPropagation();
+                                      const payload = {
+                                        semestreOrigemId: sem.id,
+                                        itemId: item.id,
+                                      };
+                                      setItemArrastado(payload);
+                                      e.dataTransfer.effectAllowed = "move";
+                                      e.dataTransfer.setData(
+                                        "application/json",
+                                        JSON.stringify(payload)
+                                      );
+                                      const cardEl = e.currentTarget.closest("article");
+                                      if (cardEl && e.dataTransfer.setDragImage) {
+                                        e.dataTransfer.setDragImage(cardEl, 24, 20);
+                                      }
+                                    }}
+                                    onDragEnd={() => {
+                                      setItemArrastado(null);
+                                      setSemestreDestinoHover(null);
+                                    }}
+                                    className="-ml-0.5 cursor-grab rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-sky-300 active:cursor-grabbing"
+                                  >
+                                    <GripVertical className="h-3.5 w-3.5" />
+                                  </span>
+                                )}
+                                {codUpper ? (
+                                  <span className="font-mono font-semibold text-slate-100">
+                                    {codUpper}
+                                  </span>
+                                ) : (
+                                  <span className="rounded border border-dashed border-slate-600 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                    Avulsa
+                                  </span>
+                                )}
+                              </div>
                               <div className="flex items-center gap-1">
                                 {mostrarMencoes && (
                                   <span
@@ -1128,25 +1245,27 @@ export function InteractiveFlowchart({
                                 </span>
                                 {!bloqueado && (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setItemEditandoEquiv({
-                                          semestreId: sem.id,
-                                          item,
-                                        });
-                                      }}
-                                      title="Definir equivalências / editar matéria"
-                                      aria-label={`Equivalências de ${labelAria}`}
-                                      className={`rounded p-0.5 ${
-                                        equivalenciasManuais.length > 0
-                                          ? "text-cyan-300"
-                                          : "text-slate-500 hover:text-cyan-300"
-                                      }`}
-                                    >
-                                      <Link2 className="h-3 w-3" />
-                                    </button>
+                                    {!ehAvulsa && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setItemEditandoEquiv({
+                                            semestreId: sem.id,
+                                            item,
+                                          });
+                                        }}
+                                        title="Definir equivalências"
+                                        aria-label={`Equivalências de ${labelAria}`}
+                                        className={`rounded p-0.5 ${
+                                          equivalenciasManuais.length > 0
+                                            ? "text-cyan-300"
+                                            : "text-slate-500 hover:text-cyan-300"
+                                        }`}
+                                      >
+                                        <Link2 className="h-3 w-3" />
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -1242,6 +1361,24 @@ export function InteractiveFlowchart({
                                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
                                 <span>{alertas[0]}</span>
                               </div>
+                            )}
+
+                            {ehAvulsa && !bloqueado && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setItemEditandoEquiv({
+                                    semestreId: sem.id,
+                                    item,
+                                  });
+                                }}
+                                aria-label={`Editar ${labelAria}`}
+                                className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Editar matéria e equivalências
+                              </button>
                             )}
 
                             <div

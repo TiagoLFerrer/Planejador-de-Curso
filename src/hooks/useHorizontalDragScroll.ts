@@ -6,7 +6,8 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-const INTERACTIVE_SELECTOR = "button, input, select, option, textarea, a, label";
+const INTERACTIVE_SELECTOR =
+  'button, input, select, option, textarea, a, label, [data-drag-handle="true"], [draggable="true"]';
 
 /**
  * Habilita rolagem horizontal por arraste com o mouse (desktop) enquanto

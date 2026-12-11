@@ -29,7 +29,8 @@ export const SECTION_GUIDES: Record<SecaoAjuda, GuiaSecao> = {
       "Arraste horizontalmente com o mouse (ou com o dedo no celular) para navegar pelos semestres sem depender da barra de rolagem.",
       "Clique em um semestre desbloqueado ('Selecionar / Alocando') para ver abaixo quais obrigatórias estão liberadas ou bloqueadas considerando tudo o que foi alocado até o semestre anterior.",
       "Use o ícone de cadeado no cabeçalho do semestre para bloquear semestres já fechados contra edições acidentais.",
-      "Em '+ Adicionar disciplina' → 'Matéria Avulsa', cadastre disciplinas apenas pelo nome (sem precisar de código) e defina equivalências manuais para destravar pré-requisitos e contar na integralização. Também é possível editar equivalências depois pelo ícone de corrente em cada card.",
+      "Arraste qualquer card pelo ícone lateral (⋮⋮) entre semestres desbloqueados para reorganizá-los sem precisar apagar a matéria.",
+      "Em '+ Adicionar disciplina' → 'Matéria Avulsa', cadastre disciplinas apenas pelo nome (sem precisar de código) e defina equivalências manuais. Nos cards avulsos, use o botão 'Editar matéria e equivalências' para alterar nome, código opcional, créditos ou equivalências.",
       "Ative o botão 'Mostrar menções' se quiser visualizar e editar suas notas do histórico (SS, MS, MM...) diretamente nos cards.",
     ],
     dicas: [
@@ -77,24 +78,26 @@ export const SECTION_GUIDES: Record<SecaoAjuda, GuiaSecao> = {
       "Clique em 'Sugerir Grades Ótimas' para navegar entre as melhores combinações sem conflito, depois aplique no fluxograma ou exporte o arquivo .ics para sua agenda.",
     ],
     dicas: [
+      "Arraste a lista de matérias para cima/baixo ou a grade semanal para os lados com o mouse ou com o dedo no celular.",
       "Os cards vêm recolhidos por padrão para evitar poluição visual em disciplinas com muitas turmas.",
       "Quando o período ainda está em ajuste, os dados do Sua Grade UnB podem estar incompletos; anexar o PDF oficial do departamento resolve lacunas na hora.",
     ],
   },
   IRA: {
-    titulo: "Calculadora e Simulador de IRA",
-    subtitulo: "Cálculo ponderado oficial da UnB com recorte de semestres",
+    titulo: "Calculadora e Simulador de IRA e MP",
+    subtitulo: "Cálculo oficial da UnB (Resolução CEG nº 0001/2020) com recorte de semestres",
     objetivo:
-      "Calcular o seu IRA real e simular menções em semestres em curso ou planejados usando uma visualização somente-leitura dos semestres escolhidos.",
+      "Calcular o seu IRA (rendimento global) e a sua MP (Média Ponderada no curso), além de simular menções em semestres em curso ou planejados usando um fluxograma somente-leitura.",
     passos: [
-      "Selecione acima quais semestres devem entrar no cálculo (por exemplo, seu 1º e 2º semestres quando as notas finais ainda não foram lançadas no SIGAA).",
-      "No fluxograma somente-leitura abaixo, atribua ou altere as menções desejadas (SS, MS, MM, MI, II, SR) em cada disciplina e clique em 'Calcular IRA'.",
-      "Acompanhe o IRA do histórico, o IRA calculado, a variação e a tabela com o rendimento por período.",
+      "Alterne no topo entre as sub-abas 'Calculadora de IRA' e 'Calculadora de MP'.",
+      "Selecione quais semestres devem entrar no cálculo (por exemplo, seu 1º e 2º semestres quando as notas finais ainda não foram lançadas no SIGAA).",
+      "No fluxograma somente-leitura abaixo, atribua ou altere as menções desejadas (SS, MS, MM, MI, II, SR) em cada disciplina e clique em 'Calcular IRA' ou 'Calcular MP'.",
+      "Acompanhe o índice do histórico, o índice calculado, a variação e a tabela de evolução por semestre.",
     ],
     dicas: [
-      "A fórmula da UnB pondera cada disciplina por (Valor da Menção × Créditos × Peso do Semestre), em que o peso vai de 1 até o teto 6.",
-      "Disciplinas trancadas (TR), dispensas (DISP) e créditos concedidos (CC) não entram no denominador do cálculo.",
-      "As alterações de menção feitas aqui servem apenas para simulação e não modificam o seu fluxograma principal.",
+      "IRA: pondera cada disciplina por (Valor da Menção × Créditos × Peso do Semestre até 6), considerando todas as disciplinas.",
+      "MP (Média Ponderada): pondera cada disciplina por (Valor da Menção × Créditos), sem peso do semestre, incluindo apenas obrigatórias e optativas do curso (Módulo Livre não entra).",
+      "Disciplinas trancadas (TR), dispensas (DISP) e créditos concedidos (CC) não entram no denominador. As simulações feitas aqui não modificam o fluxograma principal.",
     ],
   },
   EXTRAS: {

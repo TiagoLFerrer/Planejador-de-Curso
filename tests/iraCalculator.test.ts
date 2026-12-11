@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   calcularIra,
+  calcularMp,
   calcularPesoSemestrePorId,
+  disciplinaPertenceModuloIntegrante,
 } from "../src/core/ira/iraCalculator";
-import type { SemestreUsuario } from "../src/types/curriculum";
+import type { MatrizCurricular, SemestreUsuario } from "../src/types/curriculum";
 
 describe("Simulador e Calculadora de IRA da UnB", () => {
   it("calcula IRA ponderado por créditos e semestre (teto 6) ignorando TR, DISP e CC", () => {
@@ -163,5 +165,129 @@ describe("Simulador e Calculadora de IRA da UnB", () => {
     );
     expect(ignorandoNoSemestre.creditosConsideradosProjetado).toBe(10);
     expect(ignorandoNoSemestre.historicoPorSemestre[0].disciplinasSemNota).toBe(1);
+  });
+
+  it("calcula MP (Média Ponderada) sem peso temporal e excluindo Módulo Livre", () => {
+    const matriz: MatrizCurricular = {
+      codigoCurso: "414599",
+      codigoMatriz: "1856/4",
+      nomeCurso: "CIÊNCIA DA COMPUTAÇÃO",
+      matrizDescricao: "Teste",
+      anoVigor: 2026,
+      periodoEntradaVigor: "2026.2",
+      ativa: true,
+      cargaHorariaTotalMinima: 3200,
+      creditosObrigatorios: 100,
+      creditosOptativosMinimos: 20,
+      creditosComplementaresMinimos: 0,
+      creditosModuloLivreMinimos: 12,
+      creditosExtensaoMinimos: 0,
+      cargaHorariaMinPeriodo: 240,
+      cargaHorariaMaxPeriodo: 450,
+      prazoMinimo: 8,
+      prazoMedio: 9,
+      prazoMaximo: 16,
+      maxSemestresFluxo: 9,
+      atualizadoEm: "2026-12-11T00:00:00Z",
+      disciplinas: {
+        MAT0025: {
+          codigo: "MAT0025",
+          nome: "Cálculo 1",
+          creditos: 6,
+          cargaHoraria: 90,
+          natureza: "OBRIGATORIA",
+          semestreSugerido: 1,
+          isExtensao: false,
+          isEstagio: false,
+          chExtensionista: 0,
+          preRequisitos: null,
+          coRequisitos: [],
+          equivalencias: null,
+        },
+        CIC0090: {
+          codigo: "CIC0090",
+          nome: "Estruturas de Dados",
+          creditos: 4,
+          cargaHoraria: 60,
+          natureza: "OBRIGATORIA",
+          semestreSugerido: 2,
+          isExtensao: false,
+          isEstagio: false,
+          chExtensionista: 0,
+          preRequisitos: null,
+          coRequisitos: [],
+          equivalencias: null,
+        },
+        CIC0199: {
+          codigo: "CIC0199",
+          nome: "Grafos",
+          creditos: 4,
+          cargaHoraria: 60,
+          natureza: "OPTATIVA",
+          semestreSugerido: null,
+          isExtensao: false,
+          isEstagio: false,
+          chExtensionista: 0,
+          preRequisitos: null,
+          coRequisitos: [],
+          equivalencias: null,
+        },
+      },
+    };
+
+    const semestres: SemestreUsuario[] = [
+      {
+        id: "2026.1",
+        ordem: 1,
+        status: "CONCLUIDO",
+        disciplinas: [
+          { id: "m1", codigo: "MAT0025", creditos: 6, mencao: "MM" }, // Obrigatória: 3 * 6 = 18
+          { id: "l1", codigo: "PAD0028", creditos: 4, mencao: "SS", categoriaAlvo: "MODULO_LIVRE" }, // Fora da MP
+        ],
+      },
+      {
+        id: "2026.2",
+        ordem: 2,
+        status: "EM_CURSO",
+        disciplinas: [
+          { id: "m2", codigo: "CIC0090", creditos: 4, mencao: "SS" }, // Obrigatória: 5 * 4 = 20
+          { id: "m3", codigo: "CIC0199", creditos: 4, mencao: "MATR" }, // Optativa simulada MS: 4 * 4 = 16
+          {
+            id: "av1",
+            codigo: "",
+            nomeManual: "Optativa Equiv",
+            creditos: 2,
+            mencao: "MATR",
+            categoriaAlvo: "OPTATIVA",
+            equivalenciasManuais: ["CIC0199"],
+          }, // Entra na MP (equivalência na matriz)
+        ],
+      },
+    ];
+
+    expect(disciplinaPertenceModuloIntegrante(semestres[0].disciplinas[0], matriz)).toBe(true);
+    expect(disciplinaPertenceModuloIntegrante(semestres[0].disciplinas[1], matriz)).toBe(false);
+    expect(disciplinaPertenceModuloIntegrante(semestres[1].disciplinas[2], matriz)).toBe(true);
+
+    const mp = calcularMp(semestres, matriz, { m3: "MS", av1: "IGNORAR" });
+    // Histórico MP: (3*6 + 5*4) / (6 + 4) = 38 / 10 = 3.8
+    expect(mp.mpAtual).toBe(3.8);
+    expect(mp.creditosConsideradosAtual).toBe(10);
+    // Projetada MP: (18 + 20 + 16) / (6 + 4 + 4) = 54 / 14 = 3.8571 (diferente do IRA que tem peso temporal!)
+    expect(mp.mpProjetada).toBe(3.8571);
+    expect(mp.creditosConsideradosProjetado).toBe(14);
+    expect(mp.disciplinasIgnoradasModuloLivre).toBe(1);
+    expect(mp.historicoPorSemestre[1].disciplinasSemNota).toBe(1);
+
+    // Conferindo que IRA e MP divergem quando pesos dos semestres importam
+    const ira = calcularIra(semestres, { m3: "MS", av1: "IGNORAR" });
+    expect(ira.iraAtual).not.toBe(mp.mpAtual);
+
+    // Recorte apenas do 2º semestre na MP
+    const mpSegundo = calcularMp(semestres, matriz, { m3: "MS", av1: "SS" }, {
+      semestresSelecionados: ["2026.2"],
+    });
+    // (5*4 + 4*4 + 5*2) / (4 + 4 + 2) = 46 / 10 = 4.6
+    expect(mpSegundo.mpProjetada).toBe(4.6);
   });
 });

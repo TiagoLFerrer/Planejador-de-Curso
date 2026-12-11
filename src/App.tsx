@@ -297,7 +297,7 @@ export default function App() {
                 }`}
               >
                 <Calculator className="h-4 w-4" />
-                Calculadora de IRA
+                Calculadora de IRA e MP
               </button>
 
               <button

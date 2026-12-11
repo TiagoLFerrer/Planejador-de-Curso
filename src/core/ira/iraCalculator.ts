@@ -1,4 +1,9 @@
-import type { MencaoUnB, SemestreUsuario } from "../../types/curriculum";
+import type {
+  DisciplinaNoSemestre,
+  MatrizCurricular,
+  MencaoUnB,
+  SemestreUsuario,
+} from "../../types/curriculum";
 
 export const PESOS_MENCAO_IRA: Partial<Record<MencaoUnB, number>> = {
   SS: 5,
@@ -35,7 +40,71 @@ export interface ResultadoIra {
   historicoPorSemestre: PontoIraSemestre[];
 }
 
+export interface PontoMpSemestre {
+  semestreId: string;
+  ordem: number;
+  mpAcumuladaAtual: number | null;
+  mpAcumuladaProjetada: number | null;
+  mpSemestreProjetada: number | null;
+  creditosSemestreProjetado: number;
+  disciplinasSemNota: number;
+}
+
+export interface ResultadoMp {
+  mpAtual: number | null;
+  mpProjetada: number | null;
+  deltaMp: number | null;
+  creditosConsideradosAtual: number;
+  creditosConsideradosProjetado: number;
+  disciplinasIgnoradasModuloLivre: number;
+  historicoPorSemestre: PontoMpSemestre[];
+}
+
 const MENCOES_NEUTRAS_SEMPRE = new Set<MencaoUnB>(["TR", "DISP", "CC"]);
+
+function resolverPesoProjetado(
+  item: DisciplinaNoSemestre,
+  simulacoes: Record<string, MencaoSimulacaoIra>
+): { peso: number | undefined; ignorada: boolean } {
+  const override = simulacoes[item.id];
+  if (override === "IGNORAR") {
+    return { peso: undefined, ignorada: true };
+  }
+  if (override !== undefined) {
+    return { peso: PESOS_MENCAO_IRA[override], ignorada: false };
+  }
+  return { peso: PESOS_MENCAO_IRA[item.mencao], ignorada: false };
+}
+
+/**
+ * Verifica se a disciplina compõe o módulo integrante do curso (obrigatórias e optativas)
+ * para fins de cálculo da Média Ponderada (MP — Art. 3º da Resolução CEG nº 0001/2020).
+ * Disciplinas exclusivamente de Módulo Livre não entram na MP.
+ */
+export function disciplinaPertenceModuloIntegrante(
+  item: DisciplinaNoSemestre,
+  matriz?: MatrizCurricular | null
+): boolean {
+  if (!matriz) {
+    return item.categoriaAlvo !== "MODULO_LIVRE";
+  }
+
+  const codUpper = item.codigo.trim().toUpperCase();
+  if (codUpper && Boolean(matriz.disciplinas[codUpper])) {
+    return true;
+  }
+
+  const temEquivNaMatriz = (item.equivalenciasManuais ?? []).some((eq) =>
+    Boolean(matriz.disciplinas[eq.trim().toUpperCase()])
+  );
+  if (temEquivNaMatriz) {
+    return true;
+  }
+
+  return (
+    item.categoriaAlvo === "OBRIGATORIA" || item.categoriaAlvo === "OPTATIVA"
+  );
+}
 
 /**
  * Calcula o peso oficial de cada semestre no IRA da UnB (Resolução CEG nº 0001/2020):
@@ -118,19 +187,15 @@ export function calcularIra(
         credAtual += item.creditos;
       }
 
-      const override = simulacoes[item.id];
-      if (override === "IGNORAR") {
+      const { peso: pesoUsadoProj, ignorada } = resolverPesoProjetado(
+        item,
+        simulacoes
+      );
+      if (ignorada) {
         if (!MENCOES_NEUTRAS_SEMPRE.has(item.mencao)) {
           disciplinasSemNota += 1;
         }
         continue;
-      }
-
-      let pesoUsadoProj: number | undefined;
-      if (override !== undefined) {
-        pesoUsadoProj = PESOS_MENCAO_IRA[override];
-      } else if (pesoReal !== undefined) {
-        pesoUsadoProj = pesoReal;
       }
 
       if (pesoUsadoProj !== undefined) {
@@ -174,6 +239,108 @@ export function calcularIra(
     deltaIra,
     creditosConsideradosAtual: credAtual,
     creditosConsideradosProjetado: credProj,
+    historicoPorSemestre,
+  };
+}
+
+/**
+ * Calcula a Média Ponderada (MP) oficial da UnB (Resolução CEG nº 0001/2020):
+ * MP = Σ(Nota_i * Creditos_i) / Σ(Creditos_i) considerando apenas componentes
+ * do módulo integrante (obrigatórias e optativas do curso), excluindo Módulo Livre
+ * e sem peso temporal de semestre.
+ */
+export function calcularMp(
+  semestres: SemestreUsuario[],
+  matriz?: MatrizCurricular | null,
+  simulacoes: Record<string, MencaoSimulacaoIra> = {},
+  opcoes?: OpcoesCalculoIra
+): ResultadoMp {
+  const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
+  const filtroSemestres =
+    opcoes?.semestresSelecionados !== undefined
+      ? new Set(opcoes.semestresSelecionados)
+      : null;
+
+  const semestresConsiderados = filtroSemestres
+    ? ordenados.filter((sem) => filtroSemestres.has(sem.id))
+    : ordenados;
+
+  let numAtual = 0;
+  let credAtual = 0;
+
+  let numProj = 0;
+  let credProj = 0;
+  let disciplinasIgnoradasModuloLivre = 0;
+
+  const historicoPorSemestre: PontoMpSemestre[] = [];
+
+  for (const sem of semestresConsiderados) {
+    let numSemProj = 0;
+    let credSemProj = 0;
+    let disciplinasSemNota = 0;
+
+    for (const item of sem.disciplinas) {
+      if (item.creditos <= 0) continue;
+
+      if (!disciplinaPertenceModuloIntegrante(item, matriz)) {
+        disciplinasIgnoradasModuloLivre += 1;
+        continue;
+      }
+
+      const pesoReal = PESOS_MENCAO_IRA[item.mencao];
+      if (pesoReal !== undefined) {
+        numAtual += pesoReal * item.creditos;
+        credAtual += item.creditos;
+      }
+
+      const { peso: pesoUsadoProj, ignorada } = resolverPesoProjetado(
+        item,
+        simulacoes
+      );
+      if (ignorada) {
+        if (!MENCOES_NEUTRAS_SEMPRE.has(item.mencao)) {
+          disciplinasSemNota += 1;
+        }
+        continue;
+      }
+
+      if (pesoUsadoProj !== undefined) {
+        numProj += pesoUsadoProj * item.creditos;
+        credProj += item.creditos;
+
+        numSemProj += pesoUsadoProj * item.creditos;
+        credSemProj += item.creditos;
+      } else if (!MENCOES_NEUTRAS_SEMPRE.has(item.mencao)) {
+        disciplinasSemNota += 1;
+      }
+    }
+
+    historicoPorSemestre.push({
+      semestreId: sem.id,
+      ordem: sem.ordem,
+      mpAcumuladaAtual: credAtual > 0 ? Number((numAtual / credAtual).toFixed(4)) : null,
+      mpAcumuladaProjetada: credProj > 0 ? Number((numProj / credProj).toFixed(4)) : null,
+      mpSemestreProjetada:
+        credSemProj > 0 ? Number((numSemProj / credSemProj).toFixed(4)) : null,
+      creditosSemestreProjetado: credSemProj,
+      disciplinasSemNota,
+    });
+  }
+
+  const mpAtual = credAtual > 0 ? Number((numAtual / credAtual).toFixed(4)) : null;
+  const mpProjetada = credProj > 0 ? Number((numProj / credProj).toFixed(4)) : null;
+  const deltaMp =
+    mpAtual !== null && mpProjetada !== null
+      ? Number((mpProjetada - mpAtual).toFixed(4))
+      : null;
+
+  return {
+    mpAtual,
+    mpProjetada,
+    deltaMp,
+    creditosConsideradosAtual: credAtual,
+    creditosConsideradosProjetado: credProj,
+    disciplinasIgnoradasModuloLivre,
     historicoPorSemestre,
   };
 }

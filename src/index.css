@@ -12,3 +12,15 @@
 .flowchart-scroll::-webkit-scrollbar {
   display: none;
 }
+
+.vertical-drag-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+}
+
+.vertical-drag-scroll::-webkit-scrollbar {
+  display: none;
+}

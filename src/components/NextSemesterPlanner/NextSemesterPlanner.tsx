@@ -51,6 +51,8 @@ import {
   carregarTurmasPeriodoSnapshot,
   filtrarTurmasPorTermo,
 } from "../../services/suagrade/suaGradeClient";
+import { useHorizontalDragScroll } from "../../hooks/useHorizontalDragScroll";
+import { useVerticalDragScroll } from "../../hooks/useVerticalDragScroll";
 import { usePlanStore } from "../../store/usePlanStore";
 import { SectionHelpButton } from "../HelpModal";
 import type {
@@ -162,6 +164,18 @@ export function NextSemesterPlanner({
   const [combinacoes, setCombinacoes] = useState<CombinacaoOtima[]>([]);
   const [indiceCombinacao, setIndiceCombinacao] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const {
+    scrollRef: ofertaVerticalRef,
+    isDragging: isDraggingOfertaVertical,
+    dragHandlers: ofertaVerticalDragHandlers,
+  } = useVerticalDragScroll();
+
+  const {
+    scrollRef: gradeHorizontalRef,
+    isDragging: isDraggingGradeHorizontal,
+    dragHandlers: gradeHorizontalDragHandlers,
+  } = useHorizontalDragScroll();
 
   useEffect(() => {
     salvarOfertasPdf(ofertasPdf);
@@ -1013,7 +1027,18 @@ export function NextSemesterPlanner({
               buscar pelo nome/código ou importar um PDF de oferta.
             </p>
           ) : (
-            <div className="max-h-[640px] space-y-2 overflow-y-auto pr-1">
+            <div className="space-y-1.5">
+              <p className="text-[11px] text-slate-400">
+                Arraste para cima ou para baixo com o mouse (ou deslize no celular) para navegar
+                pelas disciplinas.
+              </p>
+              <div
+                ref={ofertaVerticalRef}
+                {...ofertaVerticalDragHandlers}
+                className={`vertical-drag-scroll max-h-[640px] space-y-2 overflow-y-auto pr-1 ${
+                  isDraggingOfertaVertical ? "cursor-grabbing select-none" : "cursor-grab"
+                }`}
+              >
               {disciplinasAgrupadas.slice(0, 80).map((grupo) => {
                 const expandida = disciplinasExpandidas.has(grupo.codigo);
                 const turmaEscolhida = turmasSelecionadas.find(
@@ -1209,6 +1234,7 @@ export function NextSemesterPlanner({
                   acima para filtrar outras matérias.
                 </p>
               )}
+              </div>
             </div>
           )}
         </section>
@@ -1266,7 +1292,13 @@ export function NextSemesterPlanner({
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          <div
+            ref={gradeHorizontalRef}
+            {...gradeHorizontalDragHandlers}
+            className={`flowchart-scroll overflow-x-auto overscroll-x-contain ${
+              isDraggingGradeHorizontal ? "cursor-grabbing select-none" : "cursor-grab"
+            }`}
+          >
             <table className="w-full border-collapse text-left text-[11px]">
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400">

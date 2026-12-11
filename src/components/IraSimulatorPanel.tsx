@@ -16,7 +16,9 @@ import {
 } from "../core/curriculum/statusHelpers";
 import {
   calcularIra,
+  calcularMp,
   calcularPesoSemestrePorId,
+  disciplinaPertenceModuloIntegrante,
   PESOS_MENCAO_IRA,
   type MencaoSimulacaoIra,
 } from "../core/ira/iraCalculator";
@@ -66,6 +68,7 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
   const atualizarConfiguracao = usePlanStore((s) => s.atualizarConfiguracao);
   const mostrarMencoes = Boolean(configuracao.mostrarMencoes);
 
+  const [subAba, setSubAba] = useState<"IRA" | "MP">("IRA");
   const [semestresSelecionados, setSemestresSelecionados] = useState<string[]>(() =>
     selecionarIdsPadrao(semestres)
   );
@@ -124,6 +127,14 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
     [semestres, simulacoes, semestresSelecionados]
   );
 
+  const resultadoMp = useMemo(
+    () =>
+      calcularMp(semestres, matriz, simulacoes, {
+        semestresSelecionados,
+      }),
+    [semestres, matriz, simulacoes, semestresSelecionados]
+  );
+
   const pontoPorSemestre = useMemo(() => {
     const mapa = new Map<string, (typeof resultado.historicoPorSemestre)[number]>();
     for (const p of resultado.historicoPorSemestre) {
@@ -132,13 +143,26 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
     return mapa;
   }, [resultado]);
 
+  const pontoMpPorSemestre = useMemo(() => {
+    const mapa = new Map<string, (typeof resultadoMp.historicoPorSemestre)[number]>();
+    for (const p of resultadoMp.historicoPorSemestre) {
+      mapa.set(p.semestreId, p);
+    }
+    return mapa;
+  }, [resultadoMp]);
+
   const totalSemNotaSelecionados = useMemo(
     () =>
-      resultado.historicoPorSemestre.reduce(
-        (acc, p) => acc + p.disciplinasSemNota,
-        0
-      ),
-    [resultado]
+      subAba === "IRA"
+        ? resultado.historicoPorSemestre.reduce(
+            (acc, p) => acc + p.disciplinasSemNota,
+            0
+          )
+        : resultadoMp.historicoPorSemestre.reduce(
+            (acc, p) => acc + p.disciplinasSemNota,
+            0
+          ),
+    [subAba, resultado, resultadoMp]
   );
 
   const toggleSemestre = (id: string) => {
@@ -168,9 +192,12 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
       const proximo = { ...prev };
       for (const sem of semestresVisiveis) {
         const pesoSem = pesosPorSemestre.get(sem.id) ?? 0;
-        if (pesoSem <= 0) continue;
+        if (subAba === "IRA" && pesoSem <= 0) continue;
         for (const item of sem.disciplinas) {
           if (item.creditos <= 0 || MENCOES_SEMPRE_NEUTRAS.has(item.mencao)) {
+            continue;
+          }
+          if (subAba === "MP" && !disciplinaPertenceModuloIntegrante(item, matriz)) {
             continue;
           }
           const temNotaReal = PESOS_MENCAO_IRA[item.mencao] !== undefined;
@@ -184,19 +211,27 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
     });
   };
 
-  const handleCalcularIra = () => {
+  const handleCalcularIndice = () => {
+    const sigla = subAba;
     if (semestresVisiveis.length === 0) {
-      setAvisoCalculo("Selecione ao menos um semestre para calcular o IRA.");
+      setAvisoCalculo(`Selecione ao menos um semestre para calcular ${sigla === "IRA" ? "o IRA" : "a MP"}.`);
       return;
     }
-    if (resultado.iraProjetado === null) {
+    const valorFinal =
+      subAba === "IRA" ? resultado.iraProjetado : resultadoMp.mpProjetada;
+    const creditosFinal =
+      subAba === "IRA"
+        ? resultado.creditosConsideradosProjetado
+        : resultadoMp.creditosConsideradosProjetado;
+
+    if (valorFinal === null) {
       setAvisoCalculo(
-        "Atribua menções (SS, MS, MM, MI, II ou SR) às disciplinas dos semestres selecionados para calcular o IRA."
+        `Atribua menções (SS, MS, MM, MI, II ou SR) às disciplinas elegíveis dos semestres selecionados para calcular ${sigla === "IRA" ? "o IRA" : "a MP"}.`
       );
       return;
     }
     setAvisoCalculo(
-      `IRA calculado em ${semestresVisiveis.length} semestre(s): ${resultado.iraProjetado.toFixed(4)} (${resultado.creditosConsideradosProjetado} créditos considerados).`
+      `${sigla} calculado${subAba === "MP" ? "a" : ""} em ${semestresVisiveis.length} semestre(s): ${valorFinal.toFixed(4)} (${creditosFinal} créditos considerados).`
     );
     setDestacarResultado(true);
     setTimeout(() => setDestacarResultado(false), 1800);
@@ -207,6 +242,46 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
 
   return (
     <div className="space-y-6">
+      {/* Sub-abas IRA vs MP */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+        <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setSubAba("IRA");
+              setAvisoCalculo(null);
+            }}
+            className={`rounded-md px-3.5 py-1.5 font-semibold transition ${
+              subAba === "IRA"
+                ? "bg-sky-600 text-white"
+                : "text-slate-300 hover:text-white"
+            }`}
+          >
+            Calculadora de IRA
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSubAba("MP");
+              setAvisoCalculo(null);
+            }}
+            className={`rounded-md px-3.5 py-1.5 font-semibold transition ${
+              subAba === "MP"
+                ? "bg-sky-600 text-white"
+                : "text-slate-300 hover:text-white"
+            }`}
+          >
+            Calculadora de MP
+          </button>
+        </div>
+
+        <span className="text-[11px] text-slate-400">
+          {subAba === "IRA"
+            ? "IRA: média global ponderada por créditos e semestre (até peso 6)."
+            : "MP: média ponderada por créditos apenas nas matérias obrigatórias e optativas do curso (sem Módulo Livre)."}
+        </span>
+      </div>
+
       {/* Cabeçalho e seleção de semestres */}
       <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -214,11 +289,14 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
             <Calculator className="h-5 w-5 text-sky-400" />
             <div>
               <h2 className="text-base font-semibold text-slate-100">
-                Calculadora e Simulador de IRA (UnB)
+                {subAba === "IRA"
+                  ? "Calculadora e Simulador de IRA (UnB)"
+                  : "Calculadora e Simulador de MP — Média Ponderada (UnB)"}
               </h2>
               <p className="text-xs text-slate-400">
-                Selecione os semestres e preencha ou simule menções no fluxograma sem alterar
-                seu plano principal.
+                {subAba === "IRA"
+                  ? "Selecione os semestres e preencha ou simule menções no fluxograma sem alterar seu plano principal."
+                  : "Considera apenas o módulo integrante do curso (obrigatórias e optativas), desconsiderando Módulo Livre e peso por período."}
               </p>
             </div>
           </div>
@@ -291,6 +369,9 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
               {semestres.map((sem) => {
                 const marcado = selecionadosSet.has(sem.id);
                 const peso = pesosPorSemestre.get(sem.id) ?? 0;
+                const qtdCurso = sem.disciplinas.filter((d) =>
+                  disciplinaPertenceModuloIntegrante(d, matriz)
+                ).length;
                 return (
                   <button
                     key={sem.id}
@@ -312,7 +393,11 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                       {statusSemestreLabel(sem.status)}
                     </span>
                     <span className="text-[10px] text-slate-400">
-                      {peso > 0 ? `Peso ${peso}` : "Sem peso"}
+                      {subAba === "IRA"
+                        ? peso > 0
+                          ? `Peso ${peso}`
+                          : "Sem peso"
+                        : `${qtdCurso} no curso`}
                     </span>
                   </button>
                 );
@@ -365,11 +450,11 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
               )}
               <button
                 type="button"
-                onClick={handleCalcularIra}
+                onClick={handleCalcularIndice}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Calcular IRA
+                {subAba === "IRA" ? "Calcular IRA" : "Calcular MP"}
               </button>
             </div>
           </div>
@@ -398,6 +483,11 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                 {semestresVisiveis.map((sem) => {
                   const pesoSem = pesosPorSemestre.get(sem.id) ?? 0;
                   const resumoSem = pontoPorSemestre.get(sem.id);
+                  const resumoMpSem = pontoMpPorSemestre.get(sem.id);
+                  const mediaSem =
+                    subAba === "IRA"
+                      ? resumoSem?.iraSemestreProjetado
+                      : resumoMpSem?.mpSemestreProjetada;
                   const creditosValidados = sem.disciplinas
                     .filter((d) => d.mencao !== "TR")
                     .reduce((acc, d) => acc + d.creditos, 0);
@@ -413,7 +503,11 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                             {sem.id}
                           </span>
                           <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
-                            {pesoSem > 0 ? `Peso ${pesoSem}` : "Sem peso no IRA"}
+                            {subAba === "IRA"
+                              ? pesoSem > 0
+                                ? `Peso ${pesoSem}`
+                                : "Sem peso no IRA"
+                              : "Módulo Integrante"}
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-[11px] text-slate-400">
@@ -421,10 +515,9 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                             {statusSemestreLabel(sem.status)} • {creditosValidados} cr
                           </span>
                           <span className="font-semibold text-emerald-300">
-                            IRA sem.:{" "}
-                            {resumoSem?.iraSemestreProjetado !== null &&
-                            resumoSem?.iraSemestreProjetado !== undefined
-                              ? resumoSem.iraSemestreProjetado.toFixed(4)
+                            {subAba} sem.:{" "}
+                            {mediaSem !== null && mediaSem !== undefined
+                              ? mediaSem.toFixed(4)
                               : "—"}
                           </span>
                         </div>
@@ -439,6 +532,14 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                             "Matéria avulsa";
                           const ehTrancada = item.mencao === "TR";
                           const ehNeutra = MENCOES_SEMPRE_NEUTRAS.has(item.mencao);
+                          const entraNaMp = disciplinaPertenceModuloIntegrante(
+                            item,
+                            matriz
+                          );
+                          const foraDoCalculoAtual =
+                            ehNeutra ||
+                            item.creditos <= 0 ||
+                            (subAba === "IRA" ? pesoSem === 0 : !entraNaMp);
                           const override = simulacoes[item.id];
                           const valorSelect =
                             override === "IGNORAR"
@@ -458,7 +559,7 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                             <article
                               key={item.id}
                               className={`rounded-lg border p-2.5 text-xs ${
-                                ehTrancada
+                                ehTrancada || (subAba === "MP" && !entraNaMp)
                                   ? "border-slate-800 bg-slate-900/45 text-slate-400 opacity-55"
                                   : foiEditada
                                     ? "border-sky-500/60 bg-sky-950/25"
@@ -497,13 +598,15 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                                 {nomeDisc}
                               </p>
 
-                              {ehNeutra || pesoSem === 0 || item.creditos <= 0 ? (
+                              {foraDoCalculoAtual ? (
                                 <p className="mt-2 rounded bg-slate-800/80 px-2 py-1 text-[10px] text-slate-400">
                                   {ehTrancada
-                                    ? "Trancada (não entra no IRA)"
-                                    : pesoSem === 0
-                                      ? "Aproveitamento (fora do IRA)"
-                                      : `${item.mencao} (não entra no IRA)`}
+                                    ? `Trancada (não entra ${subAba === "IRA" ? "no IRA" : "na MP"})`
+                                    : subAba === "MP" && !entraNaMp
+                                      ? "Módulo Livre (não entra na MP)"
+                                      : subAba === "IRA" && pesoSem === 0
+                                        ? "Aproveitamento (fora do IRA)"
+                                        : `${item.mencao} (não entra ${subAba === "IRA" ? "no IRA" : "na MP"})`}
                                 </p>
                               ) : (
                                 <div className="mt-2 space-y-1">
@@ -521,7 +624,7 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                                   </div>
                                   <select
                                     value={valorSelect}
-                                    aria-label={`Menção para IRA de ${codUpper || nomeDisc}`}
+                                    aria-label={`Menção para ${subAba} de ${codUpper || nomeDisc}`}
                                     onChange={(e) => {
                                       const val = e.target.value as MencaoUnB | "";
                                       setSimulacoes((prev) => {
@@ -542,7 +645,9 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
                                     }}
                                     className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
                                   >
-                                    <option value="">— Não entra no IRA</option>
+                                    <option value="">
+                                      — Não entra {subAba === "IRA" ? "no IRA" : "na MP"}
+                                    </option>
                                     {MENCOES_SIMULACAO.map((op) => (
                                       <option key={op.value} value={op.value}>
                                         {op.label}
@@ -575,57 +680,97 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-100">
-            3. Resultado do Cálculo do IRA
+            {subAba === "IRA"
+              ? "3. Resultado do Cálculo do IRA"
+              : "3. Resultado do Cálculo da MP (Média Ponderada)"}
           </h3>
           <span className="text-[11px] text-slate-400">
-            Fórmula: Σ(Menção × Créditos × Peso) / Σ(Créditos × Peso)
+            {subAba === "IRA"
+              ? "Fórmula: Σ(Menção × Créditos × Peso) / Σ(Créditos × Peso)"
+              : "Fórmula: Σ(Menção × Créditos) / Σ(Créditos) — Módulo Integrante"}
           </span>
         </div>
 
         <div className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <p className="text-xs text-slate-400">IRA do Histórico (nos selecionados)</p>
-            <p className="mt-1 text-2xl font-bold text-slate-100">
-              {resultado.iraAtual !== null ? resultado.iraAtual.toFixed(4) : "—"}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-400">
-              {resultado.creditosConsideradosAtual} créditos com nota oficial
-            </p>
-          </div>
+          {(() => {
+            const valorAtual =
+              subAba === "IRA" ? resultado.iraAtual : resultadoMp.mpAtual;
+            const credAtual =
+              subAba === "IRA"
+                ? resultado.creditosConsideradosAtual
+                : resultadoMp.creditosConsideradosAtual;
+            const valorProj =
+              subAba === "IRA" ? resultado.iraProjetado : resultadoMp.mpProjetada;
+            const credProj =
+              subAba === "IRA"
+                ? resultado.creditosConsideradosProjetado
+                : resultadoMp.creditosConsideradosProjetado;
+            const deltaVal =
+              subAba === "IRA" ? resultado.deltaIra : resultadoMp.deltaMp;
 
-          <div className="rounded-xl border border-sky-500/35 bg-sky-950/20 p-4">
-            <p className="text-xs text-sky-200/80">IRA Calculado (com menções escolhidas)</p>
-            <p className="mt-1 text-2xl font-bold text-sky-300">
-              {resultado.iraProjetado !== null ? resultado.iraProjetado.toFixed(4) : "—"}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-300">
-              {resultado.creditosConsideradosProjetado} créditos considerados
-            </p>
-          </div>
+            return (
+              <>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                  <p className="text-xs text-slate-400">
+                    {subAba} do Histórico (nos selecionados)
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-100">
+                    {valorAtual !== null ? valorAtual.toFixed(4) : "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {credAtual} créditos com nota oficial
+                  </p>
+                </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <p className="flex items-center gap-1.5 text-xs text-slate-400">
-              <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-              Variação vs. Histórico
-            </p>
-            <p
-              className={`mt-1 text-2xl font-bold ${
-                resultado.deltaIra === null
-                  ? "text-slate-400"
-                  : resultado.deltaIra >= 0
-                    ? "text-emerald-400"
-                    : "text-rose-400"
-              }`}
-            >
-              {resultado.deltaIra !== null
-                ? `${resultado.deltaIra >= 0 ? "+" : ""}${resultado.deltaIra.toFixed(4)}`
-                : "—"}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-400">
-              {semestresVisiveis.length} semestre(s) no recorte
-            </p>
-          </div>
+                <div className="rounded-xl border border-sky-500/35 bg-sky-950/20 p-4">
+                  <p className="text-xs text-sky-200/80">
+                    {subAba === "IRA" ? "IRA Calculado" : "MP Calculada"} (com menções
+                    escolhidas)
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-sky-300">
+                    {valorProj !== null ? valorProj.toFixed(4) : "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-300">
+                    {credProj} créditos considerados
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                  <p className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+                    Variação vs. Histórico
+                  </p>
+                  <p
+                    className={`mt-1 text-2xl font-bold ${
+                      deltaVal === null
+                        ? "text-slate-400"
+                        : deltaVal >= 0
+                          ? "text-emerald-400"
+                          : "text-rose-400"
+                    }`}
+                  >
+                    {deltaVal !== null
+                      ? `${deltaVal >= 0 ? "+" : ""}${deltaVal.toFixed(4)}`
+                      : "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {semestresVisiveis.length} semestre(s) no recorte
+                  </p>
+                </div>
+              </>
+            );
+          })()}
         </div>
+
+        {subAba === "MP" && resultadoMp.disciplinasIgnoradasModuloLivre > 0 && (
+          <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
+            <AlertCircle className="h-4 w-4 shrink-0 text-sky-400" />
+            <span>
+              {resultadoMp.disciplinasIgnoradasModuloLivre} disciplina(s) de Módulo Livre
+              ficaram de fora do cálculo da MP (Art. 3º da Resolução CEG nº 0001/2020).
+            </span>
+          </div>
+        )}
 
         {totalSemNotaSelecionados > 0 && (
           <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200/90">
@@ -638,46 +783,71 @@ export function IraSimulatorPanel({ matriz }: IraSimulatorPanelProps) {
           </div>
         )}
 
-        {resultado.historicoPorSemestre.length > 0 && (
+        {((subAba === "IRA" && resultado.historicoPorSemestre.length > 0) ||
+          (subAba === "MP" && resultadoMp.historicoPorSemestre.length > 0)) && (
           <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-800 text-[11px] text-slate-400">
                 <tr>
                   <th className="px-3 py-2">Semestre</th>
-                  <th className="px-3 py-2">Peso</th>
+                  {subAba === "IRA" && <th className="px-3 py-2">Peso</th>}
                   <th className="px-3 py-2">Créditos considerados</th>
                   <th className="px-3 py-2">Sem nota</th>
-                  <th className="px-3 py-2">IRA do semestre</th>
-                  <th className="px-3 py-2">IRA acumulado</th>
+                  <th className="px-3 py-2">{subAba} do semestre</th>
+                  <th className="px-3 py-2">{subAba} acumulado</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {resultado.historicoPorSemestre.map((ponto) => (
-                  <tr key={ponto.semestreId} className="hover:bg-slate-900/40">
-                    <td className="px-3 py-2 font-semibold text-sky-300">
-                      {ponto.semestreId}
-                    </td>
-                    <td className="px-3 py-2 text-slate-300">
-                      {ponto.pesoPeriodo > 0 ? ponto.pesoPeriodo : "—"}
-                    </td>
-                    <td className="px-3 py-2 text-slate-300">
-                      {ponto.creditosSemestreProjetado} cr
-                    </td>
-                    <td className="px-3 py-2 text-slate-400">
-                      {ponto.disciplinasSemNota > 0 ? ponto.disciplinasSemNota : "0"}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-slate-200">
-                      {ponto.iraSemestreProjetado !== null
-                        ? ponto.iraSemestreProjetado.toFixed(4)
-                        : "—"}
-                    </td>
-                    <td className="px-3 py-2 font-mono font-semibold text-emerald-300">
-                      {ponto.iraAcumuladoProjetado !== null
-                        ? ponto.iraAcumuladoProjetado.toFixed(4)
-                        : "—"}
-                    </td>
-                  </tr>
-                ))}
+                {subAba === "IRA"
+                  ? resultado.historicoPorSemestre.map((ponto) => (
+                      <tr key={ponto.semestreId} className="hover:bg-slate-900/40">
+                        <td className="px-3 py-2 font-semibold text-sky-300">
+                          {ponto.semestreId}
+                        </td>
+                        <td className="px-3 py-2 text-slate-300">
+                          {ponto.pesoPeriodo > 0 ? ponto.pesoPeriodo : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-slate-300">
+                          {ponto.creditosSemestreProjetado} cr
+                        </td>
+                        <td className="px-3 py-2 text-slate-400">
+                          {ponto.disciplinasSemNota > 0 ? ponto.disciplinasSemNota : "0"}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-200">
+                          {ponto.iraSemestreProjetado !== null
+                            ? ponto.iraSemestreProjetado.toFixed(4)
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2 font-mono font-semibold text-emerald-300">
+                          {ponto.iraAcumuladoProjetado !== null
+                            ? ponto.iraAcumuladoProjetado.toFixed(4)
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))
+                  : resultadoMp.historicoPorSemestre.map((ponto) => (
+                      <tr key={ponto.semestreId} className="hover:bg-slate-900/40">
+                        <td className="px-3 py-2 font-semibold text-sky-300">
+                          {ponto.semestreId}
+                        </td>
+                        <td className="px-3 py-2 text-slate-300">
+                          {ponto.creditosSemestreProjetado} cr
+                        </td>
+                        <td className="px-3 py-2 text-slate-400">
+                          {ponto.disciplinasSemNota > 0 ? ponto.disciplinasSemNota : "0"}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-200">
+                          {ponto.mpSemestreProjetada !== null
+                            ? ponto.mpSemestreProjetada.toFixed(4)
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2 font-mono font-semibold text-emerald-300">
+                          {ponto.mpAcumuladaProjetada !== null
+                            ? ponto.mpAcumuladaProjetada.toFixed(4)
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))}
               </tbody>
             </table>
           </div>
