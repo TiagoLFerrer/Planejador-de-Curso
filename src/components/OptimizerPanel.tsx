@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { calcularTrajetoriaOtima } from "../core/optimizer/trajectoryOptimizer";
 import { formatarRegraOfertaSazonal } from "../core/curriculum/seasonalOfferings";
+import { useHorizontalDragScroll } from "../hooks/useHorizontalDragScroll";
 import { usePlanStore } from "../store/usePlanStore";
 import { SectionHelpButton } from "./HelpModal";
 import type { ExpressaoLogica, MatrizCurricular } from "../types/curriculum";
@@ -34,6 +35,7 @@ export function OptimizerPanel({
   const [maxDisciplinas, setMaxDisciplinas] = useState<string>("");
   const [reprovacoesSimuladas, setReprovacoesSimuladas] = useState<string[]>([]);
   const [aplicadoMsg, setAplicadoMsg] = useState(false);
+  const { scrollRef, isDragging, dragHandlers } = useHorizontalDragScroll();
 
   const disciplinasEmCurso = useMemo(
     () =>
@@ -306,15 +308,28 @@ export function OptimizerPanel({
       )}
 
       <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <h3 className="mb-3 text-sm font-semibold text-slate-100">
-          Prévia dos Semestres Futuros Calculados
-        </h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-100">
+            Prévia dos Semestres Futuros Calculados
+          </h3>
+          {resultadoSimulado.semestresFuturos.length > 0 && (
+            <span className="text-[11px] text-slate-400">
+              Arraste para os lados para navegar entre os semestres.
+            </span>
+          )}
+        </div>
         {resultadoSimulado.semestresFuturos.length === 0 ? (
           <p className="text-xs text-emerald-400">
             Nenhuma disciplina obrigatória pendente para alocar com os filtros atuais.
           </p>
         ) : (
-          <div className="flex gap-4 overflow-x-auto pb-2">
+          <div
+            ref={scrollRef}
+            {...dragHandlers}
+            className={`flowchart-scroll flex gap-4 overflow-x-auto overscroll-x-contain pb-2 ${
+              isDragging ? "cursor-grabbing select-none" : "cursor-grab"
+            }`}
+          >
             {resultadoSimulado.semestresFuturos.map((sem) => {
               const totalCred = sem.disciplinas.reduce((a, d) => a + d.creditos, 0);
               return (

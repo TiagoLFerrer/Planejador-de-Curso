@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -53,6 +46,7 @@ import {
 } from "../../core/curriculum/statusHelpers";
 import { formatarExpressao } from "../../core/prerequisites/evaluator";
 import { gerarCalendarioIcs } from "../../core/schedule/icsExporter";
+import { useHorizontalDragScroll } from "../../hooks/useHorizontalDragScroll";
 import { usePlanStore } from "../../store/usePlanStore";
 import type {
   CatalogoCursos,
@@ -161,70 +155,11 @@ export function InteractiveFlowchart({
   const [buscaOptativas, setBuscaOptativas] = useState("");
 
   // Arraste horizontal com o mouse no Fluxograma
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [isDraggingScroll, setIsDraggingScroll] = useState(false);
-  const dragInfoRef = useRef({
-    ativo: false,
-    startX: 0,
-    startScrollLeft: 0,
-    arrastou: false,
-  });
-
-  useEffect(() => {
-    if (!isDraggingScroll) {
-      return;
-    }
-    const handleMouseMove = (event: MouseEvent) => {
-      const container = containerRef.current;
-      if (!container || !dragInfoRef.current.ativo) return;
-      const dx = event.clientX - dragInfoRef.current.startX;
-      if (Math.abs(dx) > 5) {
-        dragInfoRef.current.arrastou = true;
-      }
-      container.scrollLeft = dragInfoRef.current.startScrollLeft - dx;
-    };
-    const handleMouseUp = () => {
-      dragInfoRef.current.ativo = false;
-      setIsDraggingScroll(false);
-      // Limpa o flag após o ciclo de click caso o mouseup ocorra fora
-      setTimeout(() => {
-        dragInfoRef.current.arrastou = false;
-      }, 40);
-    };
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDraggingScroll]);
-
-  const handleContainerMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    if (
-      event.target instanceof Element &&
-      event.target.closest("button, input, select, option, textarea, a, label")
-    ) {
-      return;
-    }
-    const container = containerRef.current;
-    if (!container) return;
-    dragInfoRef.current = {
-      ativo: true,
-      startX: event.clientX,
-      startScrollLeft: container.scrollLeft,
-      arrastou: false,
-    };
-    setIsDraggingScroll(true);
-  };
-
-  const handleContainerClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (dragInfoRef.current.arrastou) {
-      event.stopPropagation();
-      event.preventDefault();
-      dragInfoRef.current.arrastou = false;
-    }
-  };
+  const {
+    scrollRef: containerRef,
+    isDragging: isDraggingScroll,
+    dragHandlers: containerDragHandlers,
+  } = useHorizontalDragScroll();
 
   const listaCenarios = useMemo(() => {
     if (cenarios && cenarios.length > 0) {
@@ -801,8 +736,7 @@ export function InteractiveFlowchart({
         ) : (
           <div
             ref={containerRef}
-            onMouseDown={handleContainerMouseDown}
-            onClickCapture={handleContainerClickCapture}
+            {...containerDragHandlers}
             className={`relative overflow-x-auto overscroll-x-contain pb-3 flowchart-scroll ${
               isDraggingScroll ? "cursor-grabbing select-none" : "cursor-grab"
             }`}

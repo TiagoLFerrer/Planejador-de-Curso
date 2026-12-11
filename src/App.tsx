@@ -19,6 +19,7 @@ import { OptimizerPanel } from "./components/OptimizerPanel";
 import { PdfImporterModal } from "./components/PdfImporter/PdfImporterModal";
 import { PlanToolbar } from "./components/PlanToolbar";
 import { ProgressSummary } from "./components/ProgressSummary";
+import { useHorizontalDragScroll } from "./hooks/useHorizontalDragScroll";
 import { calcularMapaStatus } from "./core/curriculum/graph";
 import { calcularResumoProgresso } from "./core/curriculum/progress";
 import {
@@ -57,6 +58,11 @@ export default function App() {
   const [erro, setErro] = useState<string | null>(null);
   const [carregandoCurso, setCarregandoCurso] = useState(false);
   const [mostrarImportadorPdf, setMostrarImportadorPdf] = useState(false);
+  const {
+    scrollRef: matrizScrollRef,
+    isDragging: isDraggingMatriz,
+    dragHandlers: matrizDragHandlers,
+  } = useHorizontalDragScroll();
 
   const codigoCurso = usePlanStore((s) => s.codigoCurso);
   const codigoMatriz = usePlanStore((s) => s.codigoMatriz);
@@ -355,16 +361,27 @@ export default function App() {
             {abaAtiva === "MATRIZ" && (
               <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <BookOpen className="h-4 w-4 text-sky-400" />
-                    <h2 className="text-base font-semibold">
-                      Fluxo Oficial de Obrigatórias — {matrizAtual.nomeCurso} ({matrizAtual.codigoMatriz})
-                    </h2>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="h-4 w-4 text-sky-400" />
+                      <h2 className="text-base font-semibold">
+                        Fluxo Oficial de Obrigatórias — {matrizAtual.nomeCurso} ({matrizAtual.codigoMatriz})
+                      </h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      Arraste horizontalmente com o mouse ou deslize no celular para navegar pelos semestres.
+                    </p>
                   </div>
                   <SectionHelpButton secao="MATRIZ" />
                 </div>
 
-                <div className="flex gap-4 overflow-x-auto pb-2">
+                <div
+                  ref={matrizScrollRef}
+                  {...matrizDragHandlers}
+                  className={`flowchart-scroll flex gap-4 overflow-x-auto overscroll-x-contain pb-2 ${
+                    isDraggingMatriz ? "cursor-grabbing select-none" : "cursor-grab"
+                  }`}
+                >
                   {obrigatoriasOficiaisPorSemestre.map(({ semestre, disciplinas }) => (
                     <div
                       key={semestre}
