@@ -13,6 +13,16 @@ import {
   normalizarRespostaSuaGrade,
 } from "../src/services/suagrade/adapter";
 import { filtrarTurmasPorTermo } from "../src/services/suagrade/suaGradeClient";
+import {
+  calcularMetricasGrade,
+  computeDayColumns,
+  enriquecerTurma,
+  matchesSmartSearch,
+  obterSobreposicoes,
+  otimizarGradesPorPrioridade,
+  parsearHorarioParaIntervalos,
+  type PrioridadeMateria,
+} from "../src/core/schedule/scheduleEngine";
 import type { TurmaOferta } from "../src/types/curriculum";
 
 describe("Horários SIGAA, Combinações, Sua Grade UnB e .ics", () => {
@@ -218,6 +228,172 @@ describe("Sugestão ótima e filtro de turnos", () => {
     expect(melhor.turmas.map((t) => `${t.codigoDisciplina}-${t.turma}`)).toEqual([
       "CIC0004-01",
       "MAT0025-01",
+    ]);
+  });
+});
+
+describe("Motor de grade visual, sobreposições e otimizador por prioridade", () => {
+  const mkTurma = (
+    codigoDisciplina: string,
+    nomeDisciplina: string,
+    turma: string,
+    horarioSigaa: string,
+    professor: string
+  ): TurmaOferta => ({
+    codigoDisciplina,
+    nomeDisciplina,
+    turma,
+    professor,
+    horarioSigaa,
+    vagasTotais: 40,
+    vagasOcupadas: 10,
+    local: "ICC",
+    periodo: "2027.1",
+  });
+
+  it("mescla horários contíguos SIGAA e calcula rótulo legível", () => {
+    const parsed = parsearHorarioParaIntervalos("35T2345");
+    expect(parsed.slots).toEqual([
+      { day: 3, startMin: 14 * 60, endMin: 17 * 60 + 50, rawToken: "35T2345" },
+      { day: 5, startMin: 14 * 60, endMin: 17 * 60 + 50, rawToken: "35T2345" },
+    ]);
+    expect(parsed.humanReadable).toContain("Ter/Qui 14:00–17:50");
+    expect(parsed.turnos).toEqual(["T"]);
+
+    const noturno = parsearHorarioParaIntervalos("6N1234");
+    expect(noturno.slots).toHaveLength(1);
+    expect(noturno.slots[0]).toMatchObject({
+      day: 6,
+      startMin: 19 * 60,
+      endMin: 22 * 60 + 30,
+    });
+    expect(noturno.turnos).toEqual(["N"]);
+  });
+
+  it("suporta busca inteligente multi-termo, por horário e turno", () => {
+    const fis2 = enriquecerTurma(
+      mkTurma("IFD0175", "FÍSICA 2", "01", "24M12", "Prof. Newton")
+    );
+    const fis1 = enriquecerTurma(
+      mkTurma("IFD0171", "FÍSICA 1", "01", "35N12", "Prof. Galileu")
+    );
+
+    expect(matchesSmartSearch(fis2, "fisica 2").matched).toBe(true);
+    expect(matchesSmartSearch(fis1, "fisica 2").matched).toBe(false);
+    expect(matchesSmartSearch(fis2, "208").matched).toBe(true);
+    expect(matchesSmartSearch(fis2, "24M12").matched).toBe(true);
+    expect(matchesSmartSearch(fis1, "noturno").matched).toBe(true);
+    expect(matchesSmartSearch(fis2, "noturno").matched).toBe(false);
+    expect(matchesSmartSearch(fis2, "diurno").matched).toBe(true);
+  });
+
+  it("detecta sobreposições, agrupa colunas lado a lado e calcula métricas da grade", () => {
+    const offA = enriquecerTurma(
+      mkTurma("MAT0025", "CÁLCULO 1", "01", "24M12", "Prof. A")
+    );
+    const offB = enriquecerTurma(
+      mkTurma("MAT0031", "ÁLGEBRA LINEAR", "01", "24M23", "Prof. B")
+    );
+    const offC = enriquecerTurma(
+      mkTurma("CIC0004", "APC", "01", "24T23", "Prof. C")
+    );
+
+    const sobreposicoes = obterSobreposicoes(offA, offB);
+    expect(sobreposicoes).toHaveLength(2);
+    expect(sobreposicoes[0].label).toContain("08:55–09:50");
+
+    const day2Events = [
+      ...offA.slots.filter((s) => s.day === 2),
+      ...offB.slots.filter((s) => s.day === 2),
+      ...offC.slots.filter((s) => s.day === 2),
+    ];
+    const layout = computeDayColumns(day2Events);
+    const overlappingCols = layout.filter((e) => e.startMin < 11 * 60);
+    expect(overlappingCols.every((e) => e.colCount === 2)).toBe(true);
+    const afternoonCol = layout.find((e) => e.startMin >= 14 * 60);
+    expect(afternoonCol?.colCount).toBe(1);
+
+    const metricas = calcularMetricasGrade([offA, offC]);
+    expect(metricas.classCount).toBe(2);
+    expect(metricas.conflictCount).toBe(0);
+    expect(metricas.daysUsed).toEqual([2, 4]);
+    expect(metricas.freeDaysLabels).toEqual(["Ter", "Qui", "Sex"]);
+    expect(metricas.gapMinutes).toBe((14 * 60 - (9 * 60 + 50)) * 2);
+  });
+
+  it("otimiza por peso da matéria, ranking/nota do professor e diagnostica pares impossíveis", () => {
+    const c1Alice = enriquecerTurma(
+      mkTurma("MAT0025", "CÁLCULO 1", "01", "24M12", "Profa. Alice")
+    );
+    const c1Bob = enriquecerTurma(
+      mkTurma("MAT0025", "CÁLCULO 1", "02", "24M12", "Prof. Bob")
+    );
+    const fisConflito = enriquecerTurma(
+      mkTurma("IFD0171", "FÍSICA 1", "01", "24M12", "Prof. Conflito")
+    );
+    const apcLivre = enriquecerTurma(
+      mkTurma("CIC0004", "APC", "01", "35M12", "Prof. Ada")
+    );
+
+    const ofertasPorCodigo = new Map([
+      ["MAT0025", [c1Alice, c1Bob]],
+      ["IFD0171", [fisConflito]],
+      ["CIC0004", [apcLivre]],
+    ]);
+
+    const prioridades: PrioridadeMateria[] = [
+      {
+        codigo: "MAT0025",
+        nome: "CÁLCULO 1",
+        weight: 4,
+        profOrder: ["Prof. Bob", "Profa. Alice"],
+        selectedProfs: { "Prof. Bob": true, "Profa. Alice": true },
+        profRatings: { "Prof. Bob": 3, "Profa. Alice": 5 },
+      },
+      {
+        codigo: "IFD0171",
+        nome: "FÍSICA 1",
+        weight: 2,
+        profOrder: ["Prof. Conflito"],
+        selectedProfs: { "Prof. Conflito": true },
+        profRatings: { "Prof. Conflito": 4 },
+      },
+      {
+        codigo: "CIC0004",
+        nome: "APC",
+        weight: 3,
+        profOrder: ["Prof. Ada"],
+        selectedProfs: { "Prof. Ada": false },
+        profRatings: { "Prof. Ada": 5 },
+      },
+    ];
+
+    const resStrict = otimizarGradesPorPrioridade(prioridades, ofertasPorCodigo, {
+      allowFallbackUnselected: false,
+      turnosPermitidos: { M: true, T: true, N: true },
+    });
+
+    expect(resStrict.blockedSubjects.some((b) => b.includes("CIC0004") || b.includes("APC"))).toBe(true);
+    expect(resStrict.solutions.length).toBeGreaterThan(0);
+    // Melhor solução encaixa MAT0025 (peso 4 > peso 2 de IFD0171) e prefere Profa. Alice por nota/pontuação combinada
+    expect(resStrict.solutions[0].offerings.map((o) => o.codigoDisciplina)).toEqual(["MAT0025"]);
+    expect(resStrict.solutions[0].offerings[0].professor).toBe("Profa. Alice");
+    expect(
+      resStrict.impossiblePairs.some(
+        (p) =>
+          (p.subjectA.includes("CÁLCULO 1") && p.subjectB.includes("FÍSICA 1")) ||
+          (p.subjectA.includes("FÍSICA 1") && p.subjectB.includes("CÁLCULO 1")) ||
+          (p.subjectA.includes("MAT0025") && p.subjectB.includes("IFD0171"))
+      )
+    ).toBe(true);
+
+    const resFallback = otimizarGradesPorPrioridade(prioridades, ofertasPorCodigo, {
+      allowFallbackUnselected: true,
+      turnosPermitidos: { M: true, T: true, N: true },
+    });
+    expect(resFallback.solutions[0].offerings.map((o) => o.codigoDisciplina).sort()).toEqual([
+      "CIC0004",
+      "MAT0025",
     ]);
   });
 });

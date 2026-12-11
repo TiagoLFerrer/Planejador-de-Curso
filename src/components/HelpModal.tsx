@@ -68,18 +68,18 @@ export const SECTION_GUIDES: Record<SecaoAjuda, GuiaSecao> = {
   },
   PROXIMO_SEMESTRE: {
     titulo: "Planejador do Próximo Semestre",
-    subtitulo: "Oferta de turmas, choques de horário e grade ótima",
+    subtitulo: "Grade visual, comparador de conflitos, prioridades e grades salvas",
     objetivo:
-      "Consultar as turmas disponíveis no período letivo, marcar professores favoritos e montar combinações sem choque de horário que possam ir direto para o fluxograma ou agenda.",
+      "Consultar turmas ofertadas (via Sua Grade UnB e/ou PDFs departamentais), visualizar horários proporcionalmente na semana, resolver choques lado a lado, otimizar por prioridades de matérias × professores e comparar grades salvas.",
     passos: [
-      "Selecione o período ou importe localmente os PDFs de oferta do seu departamento para complementar a base do Sua Grade UnB.",
-      "Use os filtros de obrigatoriedade, departamento e turnos (Manhã, Tarde, Noite), e expanda as matérias para conferir turmas e horários.",
-      "Marque com estrela os professores preferidos e selecione as matérias que pretende cursar como 'Desejadas'.",
-      "Clique em 'Sugerir Grades Ótimas' para navegar entre as melhores combinações sem conflito, depois aplique no fluxograma ou exporte o arquivo .ics para sua agenda.",
+      "Na aba Catálogo, pesquise por nome, código, professor ou horário (ex.: 'fisica 2', '516', '35M12', 'noturno'). Passe o mouse em qualquer turma para pré-visualizar na grade semanal.",
+      "Use 'Na Grade' ou clique nos blocos da grade visual para abrir o Comparador de Conflitos e trocar por turmas alternativas sem choque em 1 clique.",
+      "Na aba 'Prioridades' (ou no botão 'Prioridades & Grade Ótima'), ordene suas matérias, marque os professores aceitos com notas de 1 a 5 estrelas e clique em 'Montar Grade Ótima'.",
+      "Use 'Salvar Grade' e 'Grades Salvas' para ver opções sozinhas ou comparar até 3 grades lado a lado com destaque das diferenças, além de exportar para .ics ou aplicar no Fluxograma.",
     ],
     dicas: [
       "Arraste a lista de matérias para cima/baixo ou a grade semanal para os lados com o mouse ou com o dedo no celular.",
-      "Os cards vêm recolhidos por padrão para evitar poluição visual em disciplinas com muitas turmas.",
+      "Os cards vêm recolhidos por padrão (com sub-agrupamento quando um professor tem 2+ horários) e há filtro 'Sem conflito com a grade'.",
       "Quando o período ainda está em ajuste, os dados do Sua Grade UnB podem estar incompletos; anexar o PDF oficial do departamento resolve lacunas na hora.",
     ],
   },
