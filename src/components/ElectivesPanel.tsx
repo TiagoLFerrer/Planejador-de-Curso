@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { BookMarked, Compass, Plus, Search } from "lucide-react";
+import { AlertTriangle, BookMarked, Compass, Plus, Search } from "lucide-react";
 import type { ResumoProgresso } from "../core/curriculum/progress";
+import { formatarRegraOfertaSazonal } from "../core/curriculum/seasonalOfferings";
 import {
   OPCOES_SITUACAO_SIMPLES,
   situacaoParaMencao,
@@ -20,6 +21,8 @@ interface ElectivesPanelProps {
   matriz: MatrizCurricular;
   resumo: ResumoProgresso;
   catalogoCursos: CatalogoCursos | null;
+  semestreAlvoInicial?: string;
+  onChangeSemestreAlvo?: (semestreId: string) => void;
 }
 
 type EscopoBuscaOptativa = "TODAS_UNB" | "MEU_CURSO" | "MODULO_LIVRE";
@@ -35,6 +38,8 @@ export function ElectivesPanel({
   matriz,
   resumo,
   catalogoCursos,
+  semestreAlvoInicial,
+  onChangeSemestreAlvo,
 }: ElectivesPanelProps) {
   const semestres = usePlanStore((s) => s.semestres);
   const adicionarSemestre = usePlanStore((s) => s.adicionarSemestre);
@@ -53,9 +58,15 @@ export function ElectivesPanel({
   const [cursoOrigemFiltro, setCursoOrigemFiltro] = useState("TODOS");
   const [limiteExibicao, setLimiteExibicao] = useState(60);
 
-  const [semestreAlvo, setSemestreAlvo] = useState(
-    semestres.find((s) => s.status === "PLANEJADO")?.id ?? semestres[0]?.id ?? ""
-  );
+  const [semestreAlvo, setSemestreAlvo] = useState(() => {
+    const inicialValido =
+      semestreAlvoInicial &&
+      semestres.some((s) => s.id === semestreAlvoInicial && !s.bloqueado);
+    if (inicialValido) return semestreAlvoInicial;
+    const planejado = semestres.find((s) => s.status === "PLANEJADO" && !s.bloqueado);
+    const desbloqueado = semestres.find((s) => !s.bloqueado);
+    return planejado?.id ?? desbloqueado?.id ?? "";
+  });
   const [situacaoInicial, setSituacaoInicial] = useState<SituacaoSimples>("PLANEJADA");
 
   // Adição manual fora do catálogo
@@ -89,15 +100,20 @@ export function ElectivesPanel({
   }, []);
 
   useEffect(() => {
-    if (semestreAlvo && semestres.some((s) => s.id === semestreAlvo)) {
+    if (
+      semestreAlvoInicial &&
+      semestres.some((s) => s.id === semestreAlvoInicial && !s.bloqueado)
+    ) {
+      setSemestreAlvo(semestreAlvoInicial);
       return;
     }
-    const alvo =
-      semestres.find((s) => s.status === "PLANEJADO")?.id ??
-      semestres[semestres.length - 1]?.id ??
-      "";
-    setSemestreAlvo(alvo);
-  }, [semestres, semestreAlvo]);
+    if (semestreAlvo && semestres.some((s) => s.id === semestreAlvo && !s.bloqueado)) {
+      return;
+    }
+    const planejado = semestres.find((s) => s.status === "PLANEJADO" && !s.bloqueado);
+    const desbloqueado = semestres.find((s) => !s.bloqueado);
+    setSemestreAlvo(planejado?.id ?? desbloqueado?.id ?? "");
+  }, [semestres, semestreAlvo, semestreAlvoInicial]);
 
   const nomesCursosPorId = useMemo(() => {
     const map = new Map<string, string>();
@@ -175,11 +191,13 @@ export function ElectivesPanel({
   }, [busca, escopo, cursoOrigemFiltro]);
 
   const garantirSemestreDestino = (): string => {
-    if (semestreAlvo && semestres.some((s) => s.id === semestreAlvo)) {
-      return semestreAlvo;
+    const alvo = semestres.find((s) => s.id === semestreAlvo);
+    if (alvo && !alvo.bloqueado) {
+      return alvo.id;
     }
     const criado = adicionarSemestre({ status: "PLANEJADO" });
     setSemestreAlvo(criado);
+    onChangeSemestreAlvo?.(criado);
     return criado;
   };
 
@@ -258,6 +276,15 @@ export function ElectivesPanel({
 
   return (
     <div className="space-y-6">
+      <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200/90">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+        <p>
+          Aviso: devido às variações nas ofertas semestrais, nem sempre será possível cursar
+          todas as matérias optativas e de módulo livre exatamente como planejadas. Monte seu
+          planejamento majoritariamente em volta das disciplinas obrigatórias.
+        </p>
+      </div>
+
       <section className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="flex items-center justify-between text-xs text-slate-400">
@@ -299,15 +326,18 @@ export function ElectivesPanel({
           <span className="font-semibold text-slate-300">Destino ao adicionar:</span>
           <select
             value={semestreAlvo}
-            onChange={(e) => setSemestreAlvo(e.target.value)}
+            onChange={(e) => {
+              setSemestreAlvo(e.target.value);
+              onChangeSemestreAlvo?.(e.target.value);
+            }}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
           >
-            {semestres.length === 0 ? (
-              <option value="">Novo semestre automático</option>
+            {semestres.filter((s) => !s.bloqueado).length === 0 ? (
+              <option value="">Novo semestre planejado automático</option>
             ) : (
               semestres.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.id} ({s.status})
+                <option key={s.id} value={s.id} disabled={Boolean(s.bloqueado)}>
+                  {s.id} ({s.status}){s.bloqueado ? " — Bloqueado" : ""}
                 </option>
               ))
             )}
@@ -439,6 +469,11 @@ export function ElectivesPanel({
                     {!ehOptativaDoCurso && !ehObrigatoriaDoCurso && (
                       <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
                         Módulo Livre
+                      </span>
+                    )}
+                    {formatarRegraOfertaSazonal(item.codigo) && (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                        {formatarRegraOfertaSazonal(item.codigo)}
                       </span>
                     )}
                   </div>

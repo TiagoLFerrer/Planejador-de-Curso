@@ -184,4 +184,64 @@ describe("Motor de Trajetória Ótima", () => {
       res.semestresFuturos[1].disciplinas.some((d) => d.codigo === "CIC0229")
     ).toBe(true);
   });
+
+  it("respeita ofertas sazonais de Análise 2/3 e Álgebra 2/3 avançando para o semestre compatível", () => {
+    const base = makeMatrizOtimizador();
+    const matriz: MatrizCurricular = {
+      ...base,
+      disciplinas: {
+        MAT0045: makeDisc({ codigo: "MAT0045", nome: "ANALISE 1", semestreSugerido: 1 }),
+        MAT0046: makeDisc({
+          codigo: "MAT0046",
+          nome: "ANALISE 2",
+          semestreSugerido: 2,
+          preRequisitos: { tipo: "DISCIPLINA", codigo: "MAT0045" },
+        }),
+        MAT0106: makeDisc({
+          codigo: "MAT0106",
+          nome: "ANALISE 3",
+          semestreSugerido: 3,
+          preRequisitos: { tipo: "DISCIPLINA", codigo: "MAT0046" },
+        }),
+        MAT0040: makeDisc({ codigo: "MAT0040", nome: "ALGEBRA 2", semestreSugerido: 1 }),
+        MAT0107: makeDisc({
+          codigo: "MAT0107",
+          nome: "ALGEBRA 3",
+          semestreSugerido: 2,
+          preRequisitos: { tipo: "DISCIPLINA", codigo: "MAT0040" },
+        }),
+      },
+    };
+
+    // Último concluído foi 2026.1 -> futuro começa em 2026.2 (2º semestre!)
+    const semestres: SemestreUsuario[] = [
+      {
+        id: "2026.1",
+        ordem: 1,
+        status: "CONCLUIDO",
+        disciplinas: [
+          { id: "c1", codigo: "MAT0045", creditos: 4, mencao: "SS" }, // Análise 1 feita
+        ],
+      },
+    ];
+
+    const res = calcularTrajetoriaOtima(matriz, semestres, [], {
+      ...DEFAULT_CONFIGURACAO,
+      maxCreditosPorSemestre: 24,
+    });
+
+    const semPorCodigo = new Map<string, string>();
+    for (const sem of res.semestresFuturos) {
+      for (const d of sem.disciplinas) {
+        semPorCodigo.set(d.codigo, sem.id);
+      }
+    }
+
+    // 2026.2: Análise 2 (só 2º sem) vai direto em 2026.2; Álgebra 2 (só 1º sem) espera 2027.1
+    expect(semPorCodigo.get("MAT0046")).toBe("2026.2");
+    expect(semPorCodigo.get("MAT0040")).toBe("2027.1");
+    expect(semPorCodigo.get("MAT0106")).toBe("2027.1");
+    // Álgebra 3 (só 2º sem) espera 2027.2
+    expect(semPorCodigo.get("MAT0107")).toBe("2027.2");
+  });
 });

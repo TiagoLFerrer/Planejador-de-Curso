@@ -30,9 +30,9 @@ def fetch_json(url: str, timeout: int = 20) -> Any:
 
 
 def collect_discipline_codes(
-    cursos_dir: Path, max_optativas_per_course: int = 0
+    cursos_dir: Path, include_optativas: bool = True
 ) -> list[str]:
-    """Coleta todos os códigos únicos de obrigatórias (e opcionalmente optativas) dos JSONs extraídos."""
+    """Coleta todos os códigos únicos das matrizes da UnB (obrigatórias e, por padrão, optativas)."""
     codes: set[str] = set()
     if not cursos_dir.exists():
         return []
@@ -40,13 +40,9 @@ def collect_discipline_codes(
     for course_file in sorted(cursos_dir.glob("*.json")):
         payload = json.loads(course_file.read_text(encoding="utf-8"))
         for matriz in payload.get("matrizes", []):
-            opt_count = 0
             for cod, disc in matriz.get("disciplinas", {}).items():
-                if disc.get("natureza") == "OBRIGATORIA":
+                if include_optativas or disc.get("natureza") == "OBRIGATORIA":
                     codes.add(cod.upper())
-                elif max_optativas_per_course > 0 and opt_count < max_optativas_per_course:
-                    codes.add(cod.upper())
-                    opt_count += 1
     return sorted(codes)
 
 
@@ -182,10 +178,15 @@ def main() -> int:
         "--max-codes",
         type=int,
         default=0,
-        help="Limite de códigos consultados (0 = todas as obrigatórias da UnB).",
+        help="Limite de códigos consultados (0 = todas as disciplinas da UnB).",
+    )
+    parser.add_argument(
+        "--mandatory-only",
+        action="store_true",
+        help="Coleta apenas disciplinas obrigatórias (omite optativas/complementares).",
     )
     parser.add_argument("--delay", type=float, default=0.0, help="Intervalo entre chamadas (s).")
-    parser.add_argument("--workers", type=int, default=12, help="Número de workers paralelos.")
+    parser.add_argument("--workers", type=int, default=16, help="Número de workers paralelos.")
     args = parser.parse_args()
 
     data_dir = Path(args.data_dir)
@@ -204,7 +205,7 @@ def main() -> int:
         return 1
 
     periodos_disponiveis = sort_periods_desc(raw_periods)
-    codes = collect_discipline_codes(cursos_dir)
+    codes = collect_discipline_codes(cursos_dir, include_optativas=not args.mandatory_only)
     if args.max_codes and args.max_codes > 0:
         codes = codes[: args.max_codes]
 

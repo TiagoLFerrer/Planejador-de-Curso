@@ -142,4 +142,65 @@ describe("Store do Plano Curricular (usePlanStore)", () => {
     const resErr = usePlanStore.getState().importarPlanoJson("{invalido");
     expect(resErr.ok).toBe(false);
   });
+
+  it("bloqueia edições em semestres travados e trava semestres concluídos após importar histórico", () => {
+    const store = usePlanStore.getState();
+    store.aplicarImportacaoPdf({
+      disciplinas: [
+        {
+          idTemp: "tmp1",
+          semestreId: "2025.1",
+          codigo: "CIC0004",
+          nome: "APC",
+          creditos: 6,
+          cargaHoraria: 90,
+          mencao: "SS",
+          categoriaAlvo: "OBRIGATORIA",
+          selecionada: true,
+        },
+        {
+          idTemp: "tmp2",
+          semestreId: "2026.1",
+          codigo: "CIC0090",
+          nome: "ED",
+          creditos: 4,
+          cargaHoraria: 60,
+          mencao: "MATR",
+          categoriaAlvo: "OBRIGATORIA",
+          selecionada: true,
+        },
+      ],
+      atividadesExtras: [],
+      modo: "SUBSTITUIR",
+    });
+
+    let semestres = usePlanStore.getState().semestres;
+    expect(semestres[0].id).toBe("2025.1");
+    expect(semestres[0].status).toBe("CONCLUIDO");
+    expect(semestres[0].bloqueado).toBe(true);
+    expect(semestres[1].id).toBe("2026.1");
+    expect(semestres[1].status).toBe("EM_CURSO");
+    expect(semestres[1].bloqueado).toBe(false);
+
+    // Tentativas de edição no semestre bloqueado devem ser ignoradas
+    const discId = semestres[0].disciplinas[0].id;
+    store.adicionarDisciplinaNoSemestre("2025.1", {
+      codigo: "MAT0025",
+      creditos: 6,
+      mencao: "APR",
+    });
+    store.removerDisciplinaDoSemestre("2025.1", discId);
+    store.moverDisciplinaEntreSemestres("2025.1", "2026.1", discId);
+    store.removerSemestre("2025.1");
+
+    semestres = usePlanStore.getState().semestres;
+    expect(semestres[0].disciplinas).toHaveLength(1);
+    expect(semestres[0].disciplinas[0].codigo).toBe("CIC0004");
+
+    // Após desbloquear, a remoção passa a funcionar
+    store.alternarBloqueioSemestre("2025.1");
+    expect(usePlanStore.getState().semestres[0].bloqueado).toBe(false);
+    store.removerDisciplinaDoSemestre("2025.1", discId);
+    expect(usePlanStore.getState().semestres[0].disciplinas).toHaveLength(0);
+  });
 });

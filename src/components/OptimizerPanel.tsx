@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { calcularTrajetoriaOtima } from "../core/optimizer/trajectoryOptimizer";
+import { formatarRegraOfertaSazonal } from "../core/curriculum/seasonalOfferings";
 import { usePlanStore } from "../store/usePlanStore";
 import type { MatrizCurricular } from "../types/curriculum";
 
@@ -97,6 +98,12 @@ export function OptimizerPanel({ matriz, onApplied }: OptimizerPanelProps) {
             Aplicar Trajetória ao Fluxograma
           </button>
         </div>
+
+        <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90">
+          Aviso: a trajetória ótima é pouco eficiente para ser usada no começo do curso, quando
+          ainda há muitas decisões em aberto, optativas e choques de horário. Ela entrega
+          estimativas mais realistas após os semestres iniciais.
+        </p>
 
         {aplicadoMsg && (
           <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
@@ -304,6 +311,7 @@ export function OptimizerPanel({ matriz, onApplied }: OptimizerPanelProps) {
                     {sem.disciplinas.map((item) => {
                       const cod = item.codigo.toUpperCase();
                       const critico = resultadoSimulado.caminhoCritico.includes(cod);
+                      const regraSazonal = formatarRegraOfertaSazonal(cod);
                       return (
                         <div
                           key={item.id}
@@ -320,10 +328,19 @@ export function OptimizerPanel({ matriz, onApplied }: OptimizerPanelProps) {
                           <p className="mt-0.5 text-slate-300">
                             {matriz.disciplinas[cod]?.nome ?? cod}
                           </p>
-                          {critico && (
-                            <span className="mt-1 inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                              Caminho crítico
-                            </span>
+                          {(critico || regraSazonal) && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {critico && (
+                                <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                  Caminho crítico
+                                </span>
+                              )}
+                              {regraSazonal && (
+                                <span className="inline-block rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
+                                  {regraSazonal}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       );

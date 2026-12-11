@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Award,
-  BookMarked,
   BookOpen,
   Calendar,
   Cpu,
@@ -10,7 +9,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { CourseSelector } from "./components/CourseSelector";
-import { ElectivesPanel } from "./components/ElectivesPanel";
 import { ExtraCreditsPanel } from "./components/ExtraCreditsPanel";
 import { InteractiveFlowchart } from "./components/Flowchart/InteractiveFlowchart";
 import { IraSimulatorPanel } from "./components/IraSimulatorPanel";
@@ -35,7 +33,6 @@ type AbaPrincipal =
   | "FLUXOGRAMA"
   | "OTIMIZADOR"
   | "PROXIMO_SEMESTRE"
-  | "OPTATIVAS"
   | "EXTRAS"
   | "MATRIZ";
 
@@ -259,19 +256,6 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setAbaAtiva("OPTATIVAS")}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                  abaAtiva === "OPTATIVAS"
-                    ? "bg-sky-600 text-white"
-                    : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-                }`}
-              >
-                <BookMarked className="h-4 w-4" />
-                Optativas &amp; Livre
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setAbaAtiva("EXTRAS")}
                 className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                   abaAtiva === "EXTRAS"
@@ -300,6 +284,8 @@ export default function App() {
             {abaAtiva === "FLUXOGRAMA" && (
               <InteractiveFlowchart
                 matriz={matrizAtual}
+                resumo={resumoProgresso}
+                catalogoCursos={catalogo}
                 statusPorCodigo={statusPorCodigo}
                 onOpenPdfImporter={() => setMostrarImportadorPdf(true)}
               />
@@ -316,14 +302,6 @@ export default function App() {
               <NextSemesterPlanner
                 matriz={matrizAtual}
                 onAppliedToFlowchart={() => setAbaAtiva("FLUXOGRAMA")}
-              />
-            )}
-
-            {abaAtiva === "OPTATIVAS" && (
-              <ElectivesPanel
-                matriz={matrizAtual}
-                resumo={resumoProgresso}
-                catalogoCursos={catalogo}
               />
             )}
 

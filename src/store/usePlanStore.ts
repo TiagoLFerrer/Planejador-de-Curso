@@ -112,7 +112,7 @@ function inferirStatusSemestre(disciplinas: DisciplinaNoSemestre[]): SemestreUsu
   if (disciplinas.length === 0) {
     return "PLANEJADO";
   }
-  if (disciplinas.every((d) => d.mencao === "MATR")) {
+  if (disciplinas.some((d) => d.mencao === "MATR")) {
     return "EM_CURSO";
   }
   if (disciplinas.every((d) => d.mencao === "PLANEJADA")) {
@@ -127,8 +127,11 @@ export interface PlanActions {
   adicionarSemestre: (dados?: { id?: string; status?: SemestreUsuario["status"] }) => string;
   atualizarSemestre: (
     semestreId: string,
-    patch: Partial<Pick<SemestreUsuario, "id" | "status" | "limiteMaxCreditos">>
+    patch: Partial<
+      Pick<SemestreUsuario, "id" | "status" | "limiteMaxCreditos" | "bloqueado">
+    >
   ) => void;
+  alternarBloqueioSemestre: (semestreId: string) => void;
   removerSemestre: (semestreId: string) => void;
   reordenarSemestres: (fromIndex: number, toIndex: number) => void;
   adicionarDisciplinaNoSemestre: (
@@ -220,6 +223,20 @@ export const usePlanStore = create<PlanStore>()(
 
       atualizarSemestre: (semestreId, patch) =>
         set((state) => {
+          const alvo = state.semestres.find((s) => s.id === semestreId);
+          if (!alvo) {
+            return state;
+          }
+          const somenteBloqueio =
+            patch.bloqueado !== undefined &&
+            patch.id === undefined &&
+            patch.status === undefined &&
+            patch.limiteMaxCreditos === undefined;
+
+          if (alvo.bloqueado && !somenteBloqueio && patch.bloqueado !== false) {
+            return state;
+          }
+
           const proximoId = patch.id?.trim();
           if (
             proximoId &&
@@ -247,10 +264,23 @@ export const usePlanStore = create<PlanStore>()(
           };
         }),
 
-      removerSemestre: (semestreId) =>
+      alternarBloqueioSemestre: (semestreId) =>
         set((state) => ({
-          semestres: reindexarSemestres(state.semestres.filter((s) => s.id !== semestreId)),
+          semestres: state.semestres.map((sem) =>
+            sem.id === semestreId ? { ...sem, bloqueado: !sem.bloqueado } : sem
+          ),
         })),
+
+      removerSemestre: (semestreId) =>
+        set((state) => {
+          const alvo = state.semestres.find((s) => s.id === semestreId);
+          if (alvo?.bloqueado) {
+            return state;
+          }
+          return {
+            semestres: reindexarSemestres(state.semestres.filter((s) => s.id !== semestreId)),
+          };
+        }),
 
       reordenarSemestres: (fromIndex, toIndex) =>
         set((state) => {
@@ -270,43 +300,57 @@ export const usePlanStore = create<PlanStore>()(
         }),
 
       adicionarDisciplinaNoSemestre: (semestreId, entrada) =>
-        set((state) => ({
-          semestres: state.semestres.map((sem) =>
-            sem.id === semestreId
-              ? {
-                  ...sem,
-                  disciplinas: [
-                    ...sem.disciplinas,
-                    {
-                      ...entrada,
-                      codigo: entrada.codigo.toUpperCase().trim(),
-                      id: generateId("disc"),
-                    },
-                  ],
-                }
-              : sem
-          ),
-        })),
+        set((state) => {
+          const alvo = state.semestres.find((s) => s.id === semestreId);
+          if (!alvo || alvo.bloqueado) {
+            return state;
+          }
+          return {
+            semestres: state.semestres.map((sem) =>
+              sem.id === semestreId
+                ? {
+                    ...sem,
+                    disciplinas: [
+                      ...sem.disciplinas,
+                      {
+                        ...entrada,
+                        codigo: entrada.codigo.toUpperCase().trim(),
+                        id: generateId("disc"),
+                      },
+                    ],
+                  }
+                : sem
+            ),
+          };
+        }),
 
       atualizarDisciplinaNoSemestre: (semestreId, itemId, patch) =>
-        set((state) => ({
-          semestres: state.semestres.map((sem) =>
-            sem.id === semestreId
-              ? {
-                  ...sem,
-                  disciplinas: sem.disciplinas.map((item) =>
-                    item.id === itemId
-                      ? {
-                          ...item,
-                          ...patch,
-                          codigo: patch.codigo ? patch.codigo.toUpperCase().trim() : item.codigo,
-                        }
-                      : item
-                  ),
-                }
-              : sem
-          ),
-        })),
+        set((state) => {
+          const alvo = state.semestres.find((s) => s.id === semestreId);
+          if (!alvo || alvo.bloqueado) {
+            return state;
+          }
+          return {
+            semestres: state.semestres.map((sem) =>
+              sem.id === semestreId
+                ? {
+                    ...sem,
+                    disciplinas: sem.disciplinas.map((item) =>
+                      item.id === itemId
+                        ? {
+                            ...item,
+                            ...patch,
+                            codigo: patch.codigo
+                              ? patch.codigo.toUpperCase().trim()
+                              : item.codigo,
+                          }
+                        : item
+                    ),
+                  }
+                : sem
+            ),
+          };
+        }),
 
       moverDisciplinaEntreSemestres: (origemSemestreId, destinoSemestreId, itemId) =>
         set((state) => {
@@ -314,7 +358,11 @@ export const usePlanStore = create<PlanStore>()(
             return state;
           }
           const origem = state.semestres.find((s) => s.id === origemSemestreId);
-          const item = origem?.disciplinas.find((d) => d.id === itemId);
+          const destino = state.semestres.find((s) => s.id === destinoSemestreId);
+          if (!origem || !destino || origem.bloqueado || destino.bloqueado) {
+            return state;
+          }
+          const item = origem.disciplinas.find((d) => d.id === itemId);
           if (!item) {
             return state;
           }
@@ -338,16 +386,22 @@ export const usePlanStore = create<PlanStore>()(
         }),
 
       removerDisciplinaDoSemestre: (semestreId, itemId) =>
-        set((state) => ({
-          semestres: state.semestres.map((sem) =>
-            sem.id === semestreId
-              ? {
-                  ...sem,
-                  disciplinas: sem.disciplinas.filter((item) => item.id !== itemId),
-                }
-              : sem
-          ),
-        })),
+        set((state) => {
+          const alvo = state.semestres.find((s) => s.id === semestreId);
+          if (!alvo || alvo.bloqueado) {
+            return state;
+          }
+          return {
+            semestres: state.semestres.map((sem) =>
+              sem.id === semestreId
+                ? {
+                    ...sem,
+                    disciplinas: sem.disciplinas.filter((item) => item.id !== itemId),
+                  }
+                : sem
+            ),
+          };
+        }),
 
       preencherComFluxoOficial: (matriz, anoInicial = 2026, periodoInicial = 1) =>
         set((state) => {
@@ -468,12 +522,16 @@ export const usePlanStore = create<PlanStore>()(
           let proximosSemestres: SemestreUsuario[];
 
           if (modo === "SUBSTITUIR") {
-            proximosSemestres = Array.from(agrupadas.entries()).map(([semId, itens]) => ({
-              id: semId,
-              ordem: 1,
-              status: inferirStatusSemestre(itens),
-              disciplinas: itens,
-            }));
+            proximosSemestres = Array.from(agrupadas.entries()).map(([semId, itens]) => {
+              const statusInferido = inferirStatusSemestre(itens);
+              return {
+                id: semId,
+                ordem: 1,
+                status: statusInferido,
+                bloqueado: statusInferido === "CONCLUIDO",
+                disciplinas: itens,
+              };
+            });
           } else {
             const mapaAtual = new Map<string, SemestreUsuario>(
               state.semestres.map((s) => [
@@ -485,10 +543,12 @@ export const usePlanStore = create<PlanStore>()(
             for (const [semId, novas] of agrupadas.entries()) {
               const existente = mapaAtual.get(semId);
               if (!existente) {
+                const statusInferido = inferirStatusSemestre(novas);
                 mapaAtual.set(semId, {
                   id: semId,
                   ordem: 1,
-                  status: inferirStatusSemestre(novas),
+                  status: statusInferido,
+                  bloqueado: statusInferido === "CONCLUIDO",
                   disciplinas: novas,
                 });
                 continue;
@@ -512,6 +572,9 @@ export const usePlanStore = create<PlanStore>()(
                 }
               }
               existente.status = inferirStatusSemestre(existente.disciplinas);
+              if (existente.status === "CONCLUIDO" && existente.bloqueado === undefined) {
+                existente.bloqueado = true;
+              }
             }
 
             proximosSemestres = Array.from(mapaAtual.values());
@@ -552,17 +615,18 @@ export const usePlanStore = create<PlanStore>()(
 
       aplicarTrajetoriaOtimizada: (semestresFuturos) =>
         set((state) => {
-          const base = state.semestres.filter((s) => s.status !== "PLANEJADO");
+          const base = state.semestres.filter((s) => s.status !== "PLANEJADO" || s.bloqueado);
           const futuros = semestresFuturos.map((s) => ({
             ...s,
             status: "PLANEJADO" as const,
+            bloqueado: false,
             disciplinas: s.disciplinas.map((d) => ({
               ...d,
               id: generateId("disc"),
             })),
           }));
           return {
-            semestres: reindexarSemestres([...base, ...futuros]),
+            semestres: ordenarSemestresCronologicamente([...base, ...futuros]),
           };
         }),
 

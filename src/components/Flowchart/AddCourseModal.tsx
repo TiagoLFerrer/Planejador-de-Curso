@@ -2,6 +2,10 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import type { StatusDisciplinaFluxo } from "../../core/curriculum/graph";
 import {
+  formatarRegraOfertaSazonal,
+  ofertaCompativelComSemestre,
+} from "../../core/curriculum/seasonalOfferings";
+import {
   OPCOES_SITUACAO_SIMPLES,
   situacaoParaMencao,
   type SituacaoSimples,
@@ -200,6 +204,11 @@ export function AddCourseModal({
             <div className="flex-1 space-y-2 overflow-y-auto pr-1">
               {disciplinasFiltradas.map((disc) => {
                 const status = statusPorCodigo.get(disc.codigo.toUpperCase());
+                const regraSazonal = formatarRegraOfertaSazonal(disc.codigo);
+                const compativelSazonal = ofertaCompativelComSemestre(
+                  disc.codigo,
+                  semestre.id
+                );
                 return (
                   <div
                     key={disc.codigo}
@@ -233,8 +242,27 @@ export function AddCourseModal({
                             Estágio
                           </span>
                         )}
+                        {regraSazonal && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] ${
+                              compativelSazonal
+                                ? "bg-sky-500/15 text-sky-300"
+                                : "bg-amber-500/20 text-amber-300"
+                            }`}
+                          >
+                            {regraSazonal}
+                          </span>
+                        )}
                         {status && (
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              status === "DISPONIVEL"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : status === "BLOQUEADA"
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-slate-800 text-slate-300"
+                            }`}
+                          >
                             {status}
                           </span>
                         )}

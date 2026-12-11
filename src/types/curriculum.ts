@@ -143,6 +143,7 @@ export interface SemestreUsuario {
   status: "CONCLUIDO" | "EM_CURSO" | "PLANEJADO";
   disciplinas: DisciplinaNoSemestre[];
   limiteMaxCreditos?: number;
+  bloqueado?: boolean;
 }
 
 export interface ConfiguracaoOtimizacao {

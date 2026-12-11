@@ -208,3 +208,56 @@ export function calcularResumoProgresso(
     },
   };
 }
+
+export interface IntegralizacaoSemestre {
+  percentual: number;
+  cargaHorariaAcumulada: number;
+  cargaHorariaTotalMinima: number;
+}
+
+/**
+ * Calcula a porcentagem acumulada de integralização do curso ao término de cada
+ * semestre concluído, preservando a ordem cronológica.
+ */
+export function calcularIntegralizacaoPorSemestreConcluido(
+  matriz: MatrizCurricular,
+  semestres: SemestreUsuario[],
+  atividadesExtras: AtividadeExtracurricular[],
+  configuracao: ConfiguracaoOtimizacao
+): Map<string, IntegralizacaoSemestre> {
+  const mapa = new Map<string, IntegralizacaoSemestre>();
+  const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
+  const semestresConcluidosAteAqui: SemestreUsuario[] = [];
+  const idsConcluidos = new Set<string>();
+
+  for (const sem of ordenados) {
+    if (sem.status !== "CONCLUIDO") {
+      continue;
+    }
+    semestresConcluidosAteAqui.push(sem);
+    idsConcluidos.add(sem.id);
+
+    const extrasAteAqui = atividadesExtras.filter((e) => idsConcluidos.has(e.semestreId));
+    const resumo = calcularResumoProgresso(
+      matriz,
+      semestresConcluidosAteAqui,
+      extrasAteAqui,
+      configuracao
+    );
+
+    const chAcum = resumo.integralizacao.cargaHorariaAprovada;
+    const chMin = resumo.integralizacao.cargaHorariaTotalMinima;
+    const percentual =
+      chMin > 0
+        ? Math.min(100, Math.round((chAcum / chMin) * 1000) / 10)
+        : resumo.integralizacao.percentualRegulares;
+
+    mapa.set(sem.id, {
+      percentual,
+      cargaHorariaAcumulada: chAcum,
+      cargaHorariaTotalMinima: chMin,
+    });
+  }
+
+  return mapa;
+}

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { MENCOES_APROVADAS } from "../../core/curriculum/graph";
+import { formatarRegraOfertaSazonal } from "../../core/curriculum/seasonalOfferings";
 import { extrairPaginasDoPdf } from "../../core/pdf/extractLines";
 import {
   parseOfertaPdf,
@@ -77,15 +78,23 @@ interface NextSemesterPlannerProps {
 }
 
 type StatusElegibilidade = "ELEGIVEL" | "JA_CURSADA" | "BLOQUEADA" | "EXTERNA";
+type CategoriaOferta = "OBRIGATORIA" | "OPTATIVA" | "MODULO_LIVRE";
+type FiltroCategoriaOferta = "TODAS" | CategoriaOferta;
 
 interface DisciplinaOfertaAgrupada {
   codigo: string;
   nome: string;
   status: StatusElegibilidade;
+  categoria: CategoriaOferta;
   motivoBloqueio?: string;
   ehObrigatoriaPendente: boolean;
   creditos: number;
   turmas: TurmaOferta[];
+}
+
+function extrairPrefixoDepartamento(codigo: string): string {
+  const m = codigo.toUpperCase().match(/^([A-Z]{2,6})(?=\d|-|$)/);
+  return m ? m[1] : "OUTROS";
 }
 
 export function NextSemesterPlanner({
@@ -106,7 +115,9 @@ export function NextSemesterPlanner({
   );
   const [busca, setBusca] = useState("");
   const [apenasElegiveis, setApenasElegiveis] = useState(true);
-  const [apenasObrigatoriasPendentes, setApenasObrigatoriasPendentes] = useState(false);
+  const [filtroCategoria, setFiltroCategoria] =
+    useState<FiltroCategoriaOferta>("TODAS");
+  const [filtroDepartamento, setFiltroDepartamento] = useState<string>("TODOS");
   const [apenasPdfsImportados, setApenasPdfsImportados] = useState(false);
 
   const [ofertasPdf, setOfertasPdf] = useState<OfertaPdfImportada[]>(() =>
@@ -211,6 +222,20 @@ export function NextSemesterPlanner({
     return lista;
   }, [apenasPdfsImportados, turmasDosPdfsFiltradas, turmasOferta]);
 
+  const departamentosDisponiveis = useMemo(() => {
+    const contagem = new Map<string, Set<string>>();
+    for (const t of turmasCombinadas) {
+      const cod = t.codigoDisciplina.toUpperCase();
+      const depto = extrairPrefixoDepartamento(cod);
+      const set = contagem.get(depto) ?? new Set<string>();
+      set.add(cod);
+      contagem.set(depto, set);
+    }
+    return Array.from(contagem.entries())
+      .map(([sigla, set]) => ({ sigla, total: set.size }))
+      .sort((a, b) => a.sigla.localeCompare(b.sigla));
+  }, [turmasCombinadas]);
+
   const { disciplinasAgrupadas, totalOcultasPorFiltro } = useMemo(() => {
     const mapa = new Map<string, TurmaOferta[]>();
     for (const t of turmasCombinadas) {
@@ -229,6 +254,13 @@ export function NextSemesterPlanner({
       let motivoBloqueio: string | undefined;
       let ehObrigatoriaPendente = false;
 
+      const categoria: CategoriaOferta =
+        discMatriz?.natureza === "OBRIGATORIA"
+          ? "OBRIGATORIA"
+          : discMatriz?.natureza === "OPTATIVA"
+            ? "OPTATIVA"
+            : "MODULO_LIVRE";
+
       if (discMatriz) {
         if (disciplinaCumprida(discMatriz, contextoAvaliacao)) {
           status = "JA_CURSADA";
@@ -242,11 +274,18 @@ export function NextSemesterPlanner({
         }
       }
 
-      if (apenasElegiveis && (status === "BLOQUEADA" || status === "JA_CURSADA")) {
+      if (
+        filtroDepartamento !== "TODOS" &&
+        extrairPrefixoDepartamento(codigo) !== filtroDepartamento
+      ) {
         ocultas += 1;
         continue;
       }
-      if (apenasObrigatoriasPendentes && !ehObrigatoriaPendente) {
+      if (filtroCategoria !== "TODAS" && categoria !== filtroCategoria) {
+        ocultas += 1;
+        continue;
+      }
+      if (apenasElegiveis && (status === "BLOQUEADA" || status === "JA_CURSADA")) {
         ocultas += 1;
         continue;
       }
@@ -255,6 +294,7 @@ export function NextSemesterPlanner({
         codigo,
         nome: discMatriz?.nome ?? turmas[0].nomeDisciplina,
         status,
+        categoria,
         motivoBloqueio,
         ehObrigatoriaPendente,
         creditos: discMatriz?.creditos ?? 4,
@@ -266,6 +306,14 @@ export function NextSemesterPlanner({
       if (a.ehObrigatoriaPendente !== b.ehObrigatoriaPendente) {
         return a.ehObrigatoriaPendente ? -1 : 1;
       }
+      if (a.categoria !== b.categoria) {
+        const peso: Record<CategoriaOferta, number> = {
+          OBRIGATORIA: 0,
+          OPTATIVA: 1,
+          MODULO_LIVRE: 2,
+        };
+        return peso[a.categoria] - peso[b.categoria];
+      }
       return a.codigo.localeCompare(b.codigo);
     });
 
@@ -275,7 +323,8 @@ export function NextSemesterPlanner({
     matriz,
     contextoAvaliacao,
     apenasElegiveis,
-    apenasObrigatoriasPendentes,
+    filtroCategoria,
+    filtroDepartamento,
   ]);
 
   const handleImportarPdfs = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -547,24 +596,31 @@ export function NextSemesterPlanner({
           </div>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-4">
-          <div className="relative md:col-span-2">
+        <div className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90">
+          Aviso: as turmas carregadas automaticamente utilizam os dados da API{" "}
+          <strong>Sua Grade UnB</strong>, que podem estar defasados ou incompletos caso
+          algum departamento ainda não tenha fechado todas as ofertas. Você também pode importar
+          PDFs oficiais de oferta acima.
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-12">
+          <div className="relative md:col-span-4">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar por código, nome ou professor (ex: MAT0045, Análise, Física)..."
+              placeholder="Buscar código, nome ou professor..."
               className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>
 
-          <div>
+          <div className="md:col-span-2">
             <select
               value={periodo}
               onChange={(e) => setPeriodo(e.target.value)}
               aria-label="Período letivo da oferta"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100"
             >
               {periodos.map((p) => (
                 <option key={p} value={p}>
@@ -574,37 +630,62 @@ export function NextSemesterPlanner({
             </select>
           </div>
 
-          <div className="flex flex-col justify-center gap-1 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-              <input
-                type="checkbox"
-                checked={apenasElegiveis}
-                onChange={(e) => setApenasElegiveis(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
-              />
-              Ocultar bloqueadas / já cursadas
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-              <input
-                type="checkbox"
-                checked={apenasObrigatoriasPendentes}
-                onChange={(e) => setApenasObrigatoriasPendentes(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
-              />
-              Apenas obrigatórias pendentes
-            </label>
-            {ofertasPdf.length > 0 && (
-              <label className="flex cursor-pointer items-center gap-2 text-sky-300">
-                <input
-                  type="checkbox"
-                  checked={apenasPdfsImportados}
-                  onChange={(e) => setApenasPdfsImportados(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
-                />
-                Mostrar apenas PDFs importados
-              </label>
-            )}
+          <div className="md:col-span-3">
+            <select
+              value={filtroCategoria}
+              onChange={(e) =>
+                setFiltroCategoria(e.target.value as FiltroCategoriaOferta)
+              }
+              aria-label="Filtrar por categoria da matéria"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100"
+            >
+              <option value="TODAS">Todas (Obrig., Opt. e Livre)</option>
+              <option value="OBRIGATORIA">Apenas Obrigatórias do curso</option>
+              <option value="OPTATIVA">Apenas Optativas do curso</option>
+              <option value="MODULO_LIVRE">Módulo Livre / Outros cursos</option>
+            </select>
           </div>
+
+          <div className="md:col-span-3">
+            <select
+              value={filtroDepartamento}
+              onChange={(e) => setFiltroDepartamento(e.target.value)}
+              aria-label="Filtrar por departamento"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100"
+            >
+              <option value="TODOS">
+                Todos os departamentos ({departamentosDisponiveis.length})
+              </option>
+              {departamentosDisponiveis.map((dep) => (
+                <option key={dep.sigla} value={dep.sigla}>
+                  {dep.sigla} ({dep.total})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+            <input
+              type="checkbox"
+              checked={apenasElegiveis}
+              onChange={(e) => setApenasElegiveis(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
+            />
+            Ocultar bloqueadas / já cursadas
+          </label>
+          {ofertasPdf.length > 0 && (
+            <label className="flex cursor-pointer items-center gap-2 text-sky-300">
+              <input
+                type="checkbox"
+                checked={apenasPdfsImportados}
+                onChange={(e) => setApenasPdfsImportados(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500"
+              />
+              Mostrar apenas PDFs importados
+            </label>
+          )}
         </div>
 
         {ofertasPdf.length > 0 && (
@@ -692,13 +773,14 @@ export function NextSemesterPlanner({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 <span>
                   {totalOcultasPorFiltro} disciplina(s) correspondem à oferta, mas estão
-                  ocultas pelos filtros (bloqueadas, já cursadas ou fora das obrigatórias).
+                  ocultas pelos filtros atuais.
                 </span>
                 <button
                   type="button"
                   onClick={() => {
                     setApenasElegiveis(false);
-                    setApenasObrigatoriasPendentes(false);
+                    setFiltroCategoria("TODAS");
+                    setFiltroDepartamento("TODOS");
                   }}
                   className="shrink-0 rounded-md bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
                 >
@@ -734,6 +816,16 @@ export function NextSemesterPlanner({
                         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                           {grupo.creditos} cr
                         </span>
+                        {grupo.categoria === "OBRIGATORIA" && (
+                          <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                            Obrigatória
+                          </span>
+                        )}
+                        {grupo.categoria === "OPTATIVA" && (
+                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                            Optativa
+                          </span>
+                        )}
                         {grupo.status === "ELEGIVEL" && (
                           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                             Elegível
@@ -752,6 +844,11 @@ export function NextSemesterPlanner({
                         {grupo.status === "EXTERNA" && (
                           <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
                             Módulo Livre
+                          </span>
+                        )}
+                        {formatarRegraOfertaSazonal(grupo.codigo) && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            {formatarRegraOfertaSazonal(grupo.codigo)}
                           </span>
                         )}
                       </div>

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   calcularMapaStatus,
+  calcularMapaStatusParaSemestreAlvo,
   construirGrafoDependencias,
   extrairCodigosDaExpressao,
   obterCadeiaDependencias,
   validarPreRequisitosPorSemestre,
 } from "../src/core/curriculum/graph";
-import { calcularResumoProgresso } from "../src/core/curriculum/progress";
+import {
+  calcularIntegralizacaoPorSemestreConcluido,
+  calcularResumoProgresso,
+} from "../src/core/curriculum/progress";
 import { mencaoParaSituacao, situacaoParaMencao } from "../src/core/curriculum/statusHelpers";
 import { DEFAULT_CONFIGURACAO } from "../src/store/usePlanStore";
 import type {
@@ -275,5 +279,130 @@ describe("Grafo Curricular e Status de Fluxograma", () => {
     expect(situacaoParaMencao("APROVADA")).toBe("APR");
     expect(situacaoParaMencao("REPROVADA")).toBe("MI");
     expect(situacaoParaMencao("TRANCADA")).toBe("TR");
+  });
+
+  it("libera matérias sequenciais quando um semestre futuro é selecionado como alvo", () => {
+    const base = makeMatriz();
+    const matriz: MatrizCurricular = {
+      ...base,
+      disciplinas: {
+        ...base.disciplinas,
+        MAT0045: makeDisc({ codigo: "MAT0045", nome: "ANALISE 1", semestreSugerido: 5 }),
+        MAT0046: makeDisc({
+          codigo: "MAT0046",
+          nome: "ANALISE 2",
+          semestreSugerido: 6,
+          preRequisitos: { tipo: "DISCIPLINA", codigo: "MAT0045" },
+        }),
+      },
+    };
+
+    const semestres: SemestreUsuario[] = [
+      {
+        id: "2027.1",
+        ordem: 1,
+        status: "PLANEJADO",
+        disciplinas: [{ id: "p1", codigo: "MAT0045", creditos: 4, mencao: "PLANEJADA" }],
+      },
+      {
+        id: "2027.2",
+        ordem: 2,
+        status: "PLANEJADO",
+        disciplinas: [],
+      },
+    ];
+
+    const stEm2027_1 = calcularMapaStatusParaSemestreAlvo(
+      matriz,
+      semestres,
+      "2027.1",
+      DEFAULT_CONFIGURACAO
+    );
+    expect(stEm2027_1.get("MAT0046")).toBe("BLOQUEADA");
+
+    const stEm2027_2 = calcularMapaStatusParaSemestreAlvo(
+      matriz,
+      semestres,
+      "2027.2",
+      DEFAULT_CONFIGURACAO
+    );
+    expect(stEm2027_2.get("MAT0046")).toBe("DISPONIVEL");
+  });
+
+  it("calcula integralização acumulada apenas nos semestres concluídos", () => {
+    const matriz: MatrizCurricular = {
+      ...makeMatriz(),
+      cargaHorariaTotalMinima: 300,
+    };
+    const semestres: SemestreUsuario[] = [
+      {
+        id: "2025.1",
+        ordem: 1,
+        status: "CONCLUIDO",
+        disciplinas: [{ id: "d1", codigo: "CIC0004", creditos: 6, mencao: "SS" }], // 90h = 30%
+      },
+      {
+        id: "2025.2",
+        ordem: 2,
+        status: "CONCLUIDO",
+        disciplinas: [{ id: "d2", codigo: "CIC0090", creditos: 4, mencao: "MM" }], // +60h = 150h = 50%
+      },
+      {
+        id: "2026.1",
+        ordem: 3,
+        status: "EM_CURSO",
+        disciplinas: [{ id: "d3", codigo: "CIC0199", creditos: 4, mencao: "MATR" }],
+      },
+    ];
+
+    const mapa = calcularIntegralizacaoPorSemestreConcluido(
+      matriz,
+      semestres,
+      [],
+      DEFAULT_CONFIGURACAO
+    );
+    expect(mapa.get("2025.1")?.percentual).toBe(30);
+    expect(mapa.get("2025.2")?.percentual).toBe(50);
+    expect(mapa.has("2026.1")).toBe(false);
+  });
+
+  it("alerta quando Análise 2/3 ou Álgebra 2/3 estão planejadas no semestre oposto do ano", () => {
+    const base = makeMatriz();
+    const matriz: MatrizCurricular = {
+      ...base,
+      disciplinas: {
+        ...base.disciplinas,
+        MAT0046: makeDisc({ codigo: "MAT0046", nome: "ANALISE 2" }),
+        MAT0106: makeDisc({ codigo: "MAT0106", nome: "ANALISE 3" }),
+        MAT0040: makeDisc({ codigo: "MAT0040", nome: "ALGEBRA 2" }),
+        MAT0107: makeDisc({ codigo: "MAT0107", nome: "ALGEBRA 3" }),
+      },
+    };
+    const semestres: SemestreUsuario[] = [
+      {
+        id: "2027.1",
+        ordem: 1,
+        status: "PLANEJADO",
+        disciplinas: [
+          { id: "a2", codigo: "MAT0046", creditos: 4, mencao: "PLANEJADA" }, // Só 2º sem
+          { id: "g2", codigo: "MAT0040", creditos: 4, mencao: "PLANEJADA" }, // OK no 1º sem
+        ],
+      },
+      {
+        id: "2027.2",
+        ordem: 2,
+        status: "PLANEJADO",
+        disciplinas: [
+          { id: "a3", codigo: "MAT0106", creditos: 4, mencao: "PLANEJADA" }, // Só 1º sem
+          { id: "g3", codigo: "MAT0107", creditos: 4, mencao: "PLANEJADA" }, // OK no 2º sem
+        ],
+      },
+    ];
+
+    const alertas = validarPreRequisitosPorSemestre(matriz, semestres);
+    expect(alertas.get("a2")).toEqual(["Oferta usual apenas no 2º semestre do ano"]);
+    expect(alertas.has("g2")).toBe(false);
+    expect(alertas.get("a3")).toEqual(["Oferta usual apenas no 1º semestre do ano"]);
+    expect(alertas.has("g3")).toBe(false);
   });
 });

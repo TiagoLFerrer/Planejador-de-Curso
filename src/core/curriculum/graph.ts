@@ -12,6 +12,10 @@ import {
   preRequisitosSatisfeitos,
   type ContextoAvaliacao,
 } from "../prerequisites/evaluator";
+import {
+  obterRegraOfertaSazonal,
+  ofertaCompativelComSemestre,
+} from "./seasonalOfferings";
 
 export const MENCOES_APROVADAS = new Set<MencaoUnB>([
   "SS",
@@ -270,6 +274,74 @@ export function calcularMapaStatus(
 }
 
 /**
+ * Calcula o status das disciplinas quando o usuário seleciona um semestre específico para alocar,
+ * liberando matérias cujos pré-requisitos já foram cumpridos ou planejados em semestres
+ * estritamente anteriores ao semestre selecionado.
+ */
+export function calcularMapaStatusParaSemestreAlvo(
+  matriz: MatrizCurricular,
+  semestres: SemestreUsuario[],
+  semestreAlvoId: string | null | undefined,
+  configuracao: ConfiguracaoOtimizacao,
+  cargaHorariaExtrasHoras = 0
+): Map<string, StatusDisciplinaFluxo> {
+  if (!semestreAlvoId) {
+    return calcularMapaStatus(matriz, semestres, configuracao, cargaHorariaExtrasHoras);
+  }
+
+  const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
+  const alvoIdx = ordenados.findIndex((s) => s.id === semestreAlvoId);
+  if (alvoIdx < 0) {
+    return calcularMapaStatus(matriz, semestres, configuracao, cargaHorariaExtrasHoras);
+  }
+
+  const statusGlobal = calcularMapaStatus(
+    matriz,
+    semestres,
+    configuracao,
+    cargaHorariaExtrasHoras
+  );
+
+  const cumpridosAntesAlvo = new Set<string>();
+  let chAntesAlvo = cargaHorariaExtrasHoras;
+
+  for (let i = 0; i < alvoIdx; i += 1) {
+    const sem = ordenados[i];
+    for (const item of sem.disciplinas) {
+      const cod = item.codigo.toUpperCase();
+      const contaParaLiberacao =
+        MENCOES_APROVADAS.has(item.mencao) ||
+        item.mencao === "PLANEJADA" ||
+        (item.mencao === "MATR" && configuracao.considerarEmCursoComoAprovadas);
+
+      if (contaParaLiberacao && !cumpridosAntesAlvo.has(cod)) {
+        cumpridosAntesAlvo.add(cod);
+        chAntesAlvo += item.creditos * 15;
+      }
+    }
+  }
+
+  const contextoAntesAlvo: ContextoAvaliacao = {
+    codigosCumpridos: cumpridosAntesAlvo,
+    cargaHorariaAcumulada: chAntesAlvo,
+    disciplinasMatriz: matriz.disciplinas,
+  };
+
+  const resultado = new Map<string, StatusDisciplinaFluxo>(statusGlobal);
+  for (const disc of Object.values(matriz.disciplinas)) {
+    const codigo = disc.codigo.toUpperCase();
+    const st = statusGlobal.get(codigo);
+    if (st !== "DISPONIVEL" && st !== "BLOQUEADA") {
+      continue;
+    }
+    const preOk = preRequisitosSatisfeitos(disc, contextoAntesAlvo);
+    resultado.set(codigo, preOk ? "DISPONIVEL" : "BLOQUEADA");
+  }
+
+  return resultado;
+}
+
+/**
  * Valida cronologicamente se há disciplinas alocadas em um semestre sem que seus
  * pré-requisitos tenham sido cumpridos ou planejados em semestres estritamente anteriores.
  */
@@ -331,6 +403,16 @@ export function validarPreRequisitosPorSemestre(
         const coNoMesmoSemestre = codigosNoSemestreAtual.has(coUpper);
         if (!coAtendidoAntes && !coNoMesmoSemestre) {
           avisosItem.push(`Correquisito ausente neste semestre ou anteriores: ${coUpper}`);
+        }
+      }
+
+      if (
+        (item.mencao === "PLANEJADA" || item.mencao === "MATR") &&
+        !ofertaCompativelComSemestre(item.codigo, sem.id)
+      ) {
+        const regra = obterRegraOfertaSazonal(item.codigo);
+        if (regra === 1 || regra === 2) {
+          avisosItem.push(`Oferta usual apenas no ${regra}º semestre do ano`);
         }
       }
 

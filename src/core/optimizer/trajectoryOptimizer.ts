@@ -13,6 +13,7 @@ import {
   extrairCodigosDaExpressao,
   MENCOES_APROVADAS,
 } from "../curriculum/graph";
+import { ofertaCompativelComSemestre } from "../curriculum/seasonalOfferings";
 import {
   disciplinaCumprida,
   formatarExpressao,
@@ -85,16 +86,16 @@ export function calcularTrajetoriaOtima(
     (opcoes.codigosReprovadosSimulados ?? []).map((c) => c.toUpperCase())
   );
 
-  // Separa semestres já cursados/em curso dos planejados
+  // Separa semestres já cursados/em curso ou bloqueados manualmente dos planejados editáveis
   const semestresBase = semestresAtuais
-    .filter((s) => s.status !== "PLANEJADO")
+    .filter((s) => s.status !== "PLANEJADO" || s.bloqueado)
     .map((s) => ({
       ...s,
       disciplinas: s.disciplinas.map((d) => ({ ...d })),
     }));
 
   const semestresPlanejadosAntigos = semestresAtuais.filter(
-    (s) => s.status === "PLANEJADO"
+    (s) => s.status === "PLANEJADO" && !s.bloqueado
   );
 
   const codigosCumpridos = new Set<string>();
@@ -116,6 +117,11 @@ export function calcularTrajetoriaOtima(
         configuracao.considerarEmCursoComoAprovadas &&
         !reprovadosSimulados.has(cod)
       ) {
+        if (!codigosCumpridos.has(cod)) {
+          codigosCumpridos.add(cod);
+          cargaHorariaAcumulada += item.creditos * 15;
+        }
+      } else if (item.mencao === "PLANEJADA" && sem.bloqueado) {
         if (!codigosCumpridos.has(cod)) {
           codigosCumpridos.add(cod);
           cargaHorariaAcumulada += item.creditos * 15;
@@ -246,6 +252,7 @@ export function calcularTrajetoriaOtima(
     const historicoRotulos = [...semestresBase];
 
     const MAX_SEMESTRES_FUTUROS = 24;
+    let pulosConsecutivosSazonalidade = 0;
 
     for (let semIdx = 0; semIdx < MAX_SEMESTRES_FUTUROS && restantes.size > 0; semIdx += 1) {
       const limiteSemestreExistente = semestresPlanejadosAntigos[semIdx]?.limiteMaxCreditos;
@@ -259,6 +266,7 @@ export function calcularTrajetoriaOtima(
 
       const escolhidas = new Map<string, DisciplinaMatriz>();
       let creditosUsados = 0;
+      let adiadasPorSazonalidade = 0;
 
       const contextoAtual: ContextoAvaliacao = {
         codigosCumpridos: cumpridosSim,
@@ -289,7 +297,8 @@ export function calcularTrajetoriaOtima(
       };
 
       const montarGrupoComCorrequisitos = (
-        raiz: DisciplinaMatriz
+        raiz: DisciplinaMatriz,
+        ignorarSazonalidade = false
       ): DisciplinaMatriz[] | null => {
         const grupo = new Map<string, DisciplinaMatriz>();
         const fila = [raiz];
@@ -298,6 +307,10 @@ export function calcularTrajetoriaOtima(
           const cod = atual.codigo.toUpperCase();
           if (grupo.has(cod)) continue;
           if (!preRequisitosSatisfeitos(atual, contextoAtual)) {
+            return null;
+          }
+          if (!ignorarSazonalidade && !ofertaCompativelComSemestre(cod, rotuloSemestre)) {
+            adiadasPorSazonalidade += 1;
             return null;
           }
           grupo.set(cod, atual);
@@ -328,7 +341,7 @@ export function calcularTrajetoriaOtima(
       for (const codTravado of travasPorIndice.get(semIdx) ?? []) {
         const disc = restantes.get(codTravado);
         if (!disc) continue;
-        const grupo = montarGrupoComCorrequisitos(disc);
+        const grupo = montarGrupoComCorrequisitos(disc, true);
         if (grupo && podeAdicionarGrupo(grupo, true)) {
           for (const g of grupo) {
             const gCod = g.codigo.toUpperCase();
@@ -350,7 +363,7 @@ export function calcularTrajetoriaOtima(
         if (travaFutura !== undefined && travaFutura > semIdx) {
           continue;
         }
-        const grupo = montarGrupoComCorrequisitos(disc);
+        const grupo = montarGrupoComCorrequisitos(disc, false);
         if (!grupo) continue;
 
         const credGrupo = grupo.reduce((acc, d) => acc + d.creditos, 0);
@@ -405,8 +418,20 @@ export function calcularTrajetoriaOtima(
       }
 
       if (escolhidas.size === 0) {
+        if (adiadasPorSazonalidade > 0 && pulosConsecutivosSazonalidade < 2) {
+          pulosConsecutivosSazonalidade += 1;
+          historicoRotulos.push({
+            id: rotuloSemestre,
+            ordem: semestresBase.length + futuros.length + 1,
+            status: "PLANEJADO",
+            disciplinas: [],
+          });
+          continue;
+        }
         break;
       }
+
+      pulosConsecutivosSazonalidade = 0;
 
       const disciplinasSemestre: DisciplinaNoSemestre[] = Array.from(escolhidas.values())
         .sort((a, b) => a.codigo.localeCompare(b.codigo))

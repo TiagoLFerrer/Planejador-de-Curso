@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BookMarked,
   Calendar,
   Eye,
   EyeOff,
@@ -10,11 +11,13 @@ import {
   GitBranch,
   Lock,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   Unlock,
 } from "lucide-react";
 import {
+  calcularMapaStatusParaSemestreAlvo,
   construirGrafoDependencias,
   estaOmitida,
   MENCOES_APROVADAS,
@@ -24,6 +27,14 @@ import {
   type StatusDisciplinaFluxo,
 } from "../../core/curriculum/graph";
 import {
+  calcularIntegralizacaoPorSemestreConcluido,
+  type ResumoProgresso,
+} from "../../core/curriculum/progress";
+import {
+  formatarRegraOfertaSazonal,
+  ofertaCompativelComSemestre,
+} from "../../core/curriculum/seasonalOfferings";
+import {
   mencaoParaSituacao,
   OPCOES_SITUACAO_SIMPLES,
   situacaoParaMencao,
@@ -31,19 +42,33 @@ import {
 } from "../../core/curriculum/statusHelpers";
 import { formatarExpressao } from "../../core/prerequisites/evaluator";
 import { gerarCalendarioIcs } from "../../core/schedule/icsExporter";
+import { carregarCatalogoOptativas } from "../../services/catalogService";
 import { usePlanStore } from "../../store/usePlanStore";
 import type {
+  CatalogoCursos,
+  CatalogoOptativas,
   DisciplinaMatriz,
   MatrizCurricular,
   MencaoUnB,
+  OptativaGlobal,
   SemestreUsuario,
 } from "../../types/curriculum";
+import { ElectivesPanel } from "../ElectivesPanel";
 import { AddCourseModal } from "./AddCourseModal";
 
 interface InteractiveFlowchartProps {
   matriz: MatrizCurricular;
+  resumo: ResumoProgresso;
+  catalogoCursos: CatalogoCursos | null;
   statusPorCodigo: Map<string, StatusDisciplinaFluxo>;
   onOpenPdfImporter: () => void;
+}
+
+function stripAccentsLower(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 interface SetaSvg {
@@ -74,6 +99,8 @@ function estiloCardPorMencao(mencao: MencaoUnB): string {
 
 export function InteractiveFlowchart({
   matriz,
+  resumo,
+  catalogoCursos,
   statusPorCodigo,
   onOpenPdfImporter,
 }: InteractiveFlowchartProps) {
@@ -83,6 +110,7 @@ export function InteractiveFlowchart({
 
   const adicionarSemestre = usePlanStore((s) => s.adicionarSemestre);
   const atualizarSemestre = usePlanStore((s) => s.atualizarSemestre);
+  const alternarBloqueioSemestre = usePlanStore((s) => s.alternarBloqueioSemestre);
   const removerSemestre = usePlanStore((s) => s.removerSemestre);
   const reordenarSemestres = usePlanStore((s) => s.reordenarSemestres);
   const adicionarDisciplinaNoSemestre = usePlanStore(
@@ -98,6 +126,7 @@ export function InteractiveFlowchart({
   const preencherComFluxoOficial = usePlanStore((s) => s.preencherComFluxoOficial);
   const alternarOmissaoManual = usePlanStore((s) => s.alternarOmissaoManual);
 
+  const [subAba, setSubAba] = useState<"FLUXOGRAMA" | "OPTATIVAS">("FLUXOGRAMA");
   const [codigoFocado, setCodigoFocado] = useState<string | null>(null);
   const [codigoFixado, setCodigoFixado] = useState<string | null>(null);
   const [modoSetas, setModoSetas] = useState<"FOCADA" | "TODAS" | "OCULTAR">("FOCADA");
@@ -106,6 +135,29 @@ export function InteractiveFlowchart({
     "DISPONIVEL"
   );
   const [semestreAlvoAlocacao, setSemestreAlvoAlocacao] = useState<string>("");
+
+  // Tabela integrada de Optativas & Módulo Livre no Fluxograma
+  const [catalogoOptativas, setCatalogoOptativas] = useState<CatalogoOptativas | null>(
+    null
+  );
+  const [buscaOptativas, setBuscaOptativas] = useState("");
+  const [escopoOptTabela, setEscopoOptTabela] = useState<"MEU_CURSO" | "TODAS_UNB">(
+    "MEU_CURSO"
+  );
+
+  useEffect(() => {
+    let ativo = true;
+    carregarCatalogoOptativas()
+      .then((dados) => {
+        if (ativo) setCatalogoOptativas(dados);
+      })
+      .catch(() => {
+        // Falha silenciosa; ainda exibe optativas da matriz atual
+      });
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [setas, setSetas] = useState<SetaSvg[]>([]);
@@ -126,13 +178,49 @@ export function InteractiveFlowchart({
     [matriz, semestres]
   );
 
+  const horasExtras = useMemo(
+    () => atividadesExtras.reduce((acc, item) => acc + item.cargaHoraria, 0),
+    [atividadesExtras]
+  );
+
+  const integralizacaoPorSemestre = useMemo(
+    () =>
+      calcularIntegralizacaoPorSemestreConcluido(
+        matriz,
+        semestres,
+        atividadesExtras,
+        configuracao
+      ),
+    [matriz, semestres, atividadesExtras, configuracao]
+  );
+
   const semestreParaAlocar = useMemo(() => {
-    if (semestreAlvoAlocacao && semestres.some((s) => s.id === semestreAlvoAlocacao)) {
-      return semestreAlvoAlocacao;
+    const semSelecionado = semestres.find((s) => s.id === semestreAlvoAlocacao);
+    if (semSelecionado && !semSelecionado.bloqueado) {
+      return semSelecionado.id;
     }
-    const planejado = semestres.find((s) => s.status === "PLANEJADO");
-    return planejado?.id ?? semestres[semestres.length - 1]?.id ?? "";
+    const planejadoDesbloqueado = semestres.find(
+      (s) => s.status === "PLANEJADO" && !s.bloqueado
+    );
+    if (planejadoDesbloqueado) {
+      return planejadoDesbloqueado.id;
+    }
+    const qualquerDesbloqueado = semestres.find((s) => !s.bloqueado);
+    return qualquerDesbloqueado?.id ?? "";
   }, [semestres, semestreAlvoAlocacao]);
+
+  const statusPorCodigoAlvo = useMemo(() => {
+    if (!semestreParaAlocar) {
+      return statusPorCodigo;
+    }
+    return calcularMapaStatusParaSemestreAlvo(
+      matriz,
+      semestres,
+      semestreParaAlocar,
+      configuracao,
+      horasExtras
+    );
+  }, [matriz, semestres, semestreParaAlocar, configuracao, horasExtras, statusPorCodigo]);
 
   const obrigPendentesPorAba = useMemo(() => {
     const listas: Record<"DISPONIVEL" | "BLOQUEADA" | "OMITIDA", DisciplinaMatriz[]> = {
@@ -144,7 +232,7 @@ export function InteractiveFlowchart({
       if (disc.natureza !== "OBRIGATORIA") {
         continue;
       }
-      const st = statusPorCodigo.get(disc.codigo.toUpperCase());
+      const st = statusPorCodigoAlvo.get(disc.codigo.toUpperCase());
       if (st === "DISPONIVEL" || st === "BLOQUEADA" || st === "OMITIDA") {
         listas[st].push(disc);
       }
@@ -157,7 +245,70 @@ export function InteractiveFlowchart({
       });
     }
     return listas;
-  }, [matriz, statusPorCodigo]);
+  }, [matriz, statusPorCodigoAlvo]);
+
+  const optativasTabelaFiltradas = useMemo(() => {
+    const mapa = new Map<string, OptativaGlobal>();
+    for (const disc of Object.values(matriz.disciplinas)) {
+      if (disc.natureza !== "OPTATIVA") continue;
+      const cod = disc.codigo.toUpperCase();
+      mapa.set(cod, {
+        codigo: cod,
+        nome: disc.nome,
+        creditos: disc.creditos,
+        cargaHoraria: disc.cargaHoraria,
+        isExtensao: disc.isExtensao,
+        isEstagio: disc.isEstagio,
+        cursos: [matriz.codigoCurso],
+      });
+    }
+    if (escopoOptTabela === "TODAS_UNB") {
+      for (const item of catalogoOptativas?.optativas ?? []) {
+        const cod = item.codigo.toUpperCase();
+        if (!mapa.has(cod)) {
+          mapa.set(cod, item);
+        }
+      }
+    }
+
+    const termo = stripAccentsLower(buscaOptativas.trim());
+    return Array.from(mapa.values())
+      .filter((item) => {
+        const discMatriz = matriz.disciplinas[item.codigo];
+        if (escopoOptTabela === "MEU_CURSO" && discMatriz?.natureza !== "OPTATIVA") {
+          return false;
+        }
+        if (discMatriz?.natureza === "OBRIGATORIA") {
+          return false;
+        }
+        if (!termo) {
+          return true;
+        }
+        return (
+          item.codigo.toLowerCase().includes(termo) ||
+          stripAccentsLower(item.nome).includes(termo)
+        );
+      })
+      .sort((a, b) => {
+        const optA = matriz.disciplinas[a.codigo]?.natureza === "OPTATIVA" ? 0 : 1;
+        const optB = matriz.disciplinas[b.codigo]?.natureza === "OPTATIVA" ? 0 : 1;
+        if (optA !== optB) return optA - optB;
+        return a.codigo.localeCompare(b.codigo);
+      });
+  }, [matriz, catalogoOptativas, buscaOptativas, escopoOptTabela]);
+
+  const statusPorCodigoParaModal = useMemo(() => {
+    if (!modalSemestreId) {
+      return statusPorCodigoAlvo;
+    }
+    return calcularMapaStatusParaSemestreAlvo(
+      matriz,
+      semestres,
+      modalSemestreId,
+      configuracao,
+      horasExtras
+    );
+  }, [matriz, semestres, modalSemestreId, configuracao, horasExtras, statusPorCodigoAlvo]);
 
   // Recalcula as coordenadas SVG das conexões de pré/correquisitos entre os cards visíveis
   useLayoutEffect(() => {
@@ -289,6 +440,7 @@ export function InteractiveFlowchart({
     let destino = semestreParaAlocar;
     if (!destino) {
       destino = adicionarSemestre({ status: "PLANEJADO" });
+      setSemestreAlvoAlocacao(destino);
     }
     adicionarDisciplinaNoSemestre(destino, {
       codigo: disc.codigo,
@@ -298,8 +450,70 @@ export function InteractiveFlowchart({
     });
   };
 
+  const handleAlocarOptativaTabela = (item: OptativaGlobal) => {
+    let destino = semestreParaAlocar;
+    if (!destino) {
+      destino = adicionarSemestre({ status: "PLANEJADO" });
+      setSemestreAlvoAlocacao(destino);
+    }
+    const discMatriz = matriz.disciplinas[item.codigo];
+    adicionarDisciplinaNoSemestre(destino, {
+      codigo: item.codigo,
+      nomeManual: discMatriz ? undefined : item.nome,
+      creditos: discMatriz?.creditos ?? item.creditos,
+      mencao: "PLANEJADA",
+      categoriaAlvo: discMatriz?.natureza === "OPTATIVA" ? "OPTATIVA" : "MODULO_LIVRE",
+    });
+  };
+
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2.5">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setSubAba("FLUXOGRAMA")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              subAba === "FLUXOGRAMA"
+                ? "bg-sky-600 text-white"
+                : "border border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
+            }`}
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            Fluxograma e Semestres
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubAba("OPTATIVAS")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              subAba === "OPTATIVAS"
+                ? "bg-sky-600 text-white"
+                : "border border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
+            }`}
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            Optativas &amp; Módulo Livre
+          </button>
+        </div>
+
+        {semestreParaAlocar && (
+          <span className="text-[11px] text-slate-400">
+            Semestre alvo selecionado:{" "}
+            <strong className="text-sky-300">{semestreParaAlocar}</strong>
+          </span>
+        )}
+      </div>
+
+      {subAba === "OPTATIVAS" ? (
+        <ElectivesPanel
+          matriz={matriz}
+          resumo={resumo}
+          catalogoCursos={catalogoCursos}
+          semestreAlvoInicial={semestreParaAlocar}
+          onChangeSemestreAlvo={setSemestreAlvoAlocacao}
+        />
+      ) : (
+        <>
       <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -528,17 +742,76 @@ export function InteractiveFlowchart({
                   URL.revokeObjectURL(url);
                 };
 
+                const bloqueado = Boolean(sem.bloqueado);
+                const integralizacaoSem =
+                  sem.status === "CONCLUIDO"
+                    ? integralizacaoPorSemestre.get(sem.id)
+                    : undefined;
+                const ehAlvoAlocacao = !bloqueado && semestreParaAlocar === sem.id;
+
                 return (
                   <div
                     key={sem.id}
-                    className="flex w-72 shrink-0 flex-col rounded-xl border border-slate-800 bg-slate-950/90 p-3"
+                    className={`flex w-72 shrink-0 flex-col rounded-xl border p-3 transition ${
+                      ehAlvoAlocacao
+                        ? "border-sky-500/60 bg-slate-950/95 ring-1 ring-sky-500/40"
+                        : bloqueado
+                          ? "border-slate-800/80 bg-slate-950/70"
+                          : "border-slate-800 bg-slate-950/90"
+                    }`}
                   >
                     <div className="mb-3 space-y-2 border-b border-slate-800 pb-2.5">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[11px] font-medium text-slate-400">
-                          {sem.ordem}º Período
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-slate-400">
+                            {sem.ordem}º Período
+                          </span>
+                          {bloqueado && (
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                              Bloqueado
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1">
+                          {!bloqueado && (
+                            <button
+                              type="button"
+                              onClick={() => setSemestreAlvoAlocacao(sem.id)}
+                              title="Usar este semestre para ver pré-requisitos liberados e alocar matérias"
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                                ehAlvoAlocacao
+                                  ? "bg-sky-500/20 text-sky-300"
+                                  : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                              }`}
+                            >
+                              {ehAlvoAlocacao ? "Alocando" : "Selecionar"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => alternarBloqueioSemestre(sem.id)}
+                            title={
+                              bloqueado
+                                ? "Desbloquear semestre para permitir edições"
+                                : "Bloquear semestre (impede adicionar/remover matérias)"
+                            }
+                            aria-label={
+                              bloqueado
+                                ? `Desbloquear semestre ${sem.id}`
+                                : `Bloquear semestre ${sem.id}`
+                            }
+                            className={`rounded p-1 transition ${
+                              bloqueado
+                                ? "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                                : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                            }`}
+                          >
+                            {bloqueado ? (
+                              <Lock className="h-3 w-3" />
+                            ) : (
+                              <Unlock className="h-3 w-3" />
+                            )}
+                          </button>
                           {disciplinasComHorario.length > 0 && (
                             <button
                               type="button"
@@ -569,9 +842,14 @@ export function InteractiveFlowchart({
                           </button>
                           <button
                             type="button"
+                            disabled={bloqueado}
                             onClick={() => removerSemestre(sem.id)}
-                            title="Remover semestre"
-                            className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                            title={
+                              bloqueado
+                                ? "Desbloqueie o semestre antes de removê-lo"
+                                : "Remover semestre"
+                            }
+                            className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-25"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -581,15 +859,17 @@ export function InteractiveFlowchart({
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
+                          disabled={bloqueado}
                           value={sem.id}
                           onChange={(e) =>
                             atualizarSemestre(sem.id, { id: e.target.value })
                           }
                           aria-label={`Nome do semestre ${sem.ordem}`}
-                          className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-sky-300 focus:border-sky-500 focus:outline-none"
+                          className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-sky-300 focus:border-sky-500 focus:outline-none disabled:opacity-70"
                         />
 
                         <select
+                          disabled={bloqueado}
                           value={sem.status}
                           onChange={(e) =>
                             atualizarSemestre(sem.id, {
@@ -597,7 +877,7 @@ export function InteractiveFlowchart({
                             })
                           }
                           aria-label={`Status do semestre ${sem.id}`}
-                          className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                          className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-70"
                         >
                           <option value="CONCLUIDO">Concluído</option>
                           <option value="EM_CURSO">Em Curso</option>
@@ -614,6 +894,26 @@ export function InteractiveFlowchart({
                           {creditosSemestre} créditos válidos
                         </span>
                       </div>
+
+                      {integralizacaoSem && (
+                        <div
+                          className="space-y-1 pt-0.5"
+                          title={`${integralizacaoSem.cargaHorariaAcumulada}h cumpridas de ${integralizacaoSem.cargaHorariaTotalMinima}h mínimas`}
+                        >
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="text-slate-400">Integralização acumulada</span>
+                            <span className="font-semibold text-emerald-300">
+                              {integralizacaoSem.percentual}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              className="h-full bg-emerald-500 transition-all"
+                              style={{ width: `${integralizacaoSem.percentual}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex-1 space-y-2.5">
@@ -667,42 +967,46 @@ export function InteractiveFlowchart({
                                 <span className="rounded bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-300">
                                   {item.creditos} cr
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    atualizarDisciplinaNoSemestre(sem.id, item.id, {
-                                      fixadaNoSemestre: !item.fixadaNoSemestre,
-                                    });
-                                  }}
-                                  title={
-                                    item.fixadaNoSemestre
-                                      ? "Destravar no otimizador"
-                                      : "Fixar neste semestre"
-                                  }
-                                  className={`rounded p-0.5 ${
-                                    item.fixadaNoSemestre
-                                      ? "text-amber-300"
-                                      : "text-slate-500 hover:text-slate-200"
-                                  }`}
-                                >
-                                  {item.fixadaNoSemestre ? (
-                                    <Lock className="h-3 w-3" />
-                                  ) : (
-                                    <Unlock className="h-3 w-3" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    removerDisciplinaDoSemestre(sem.id, item.id);
-                                  }}
-                                  title="Remover do semestre"
-                                  className="rounded p-0.5 text-slate-500 hover:text-rose-300"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
+                                {!bloqueado && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        atualizarDisciplinaNoSemestre(sem.id, item.id, {
+                                          fixadaNoSemestre: !item.fixadaNoSemestre,
+                                        });
+                                      }}
+                                      title={
+                                        item.fixadaNoSemestre
+                                          ? "Destravar no otimizador"
+                                          : "Fixar neste semestre"
+                                      }
+                                      className={`rounded p-0.5 ${
+                                        item.fixadaNoSemestre
+                                          ? "text-amber-300"
+                                          : "text-slate-500 hover:text-slate-200"
+                                      }`}
+                                    >
+                                      {item.fixadaNoSemestre ? (
+                                        <Lock className="h-3 w-3" />
+                                      ) : (
+                                        <Unlock className="h-3 w-3" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        removerDisciplinaDoSemestre(sem.id, item.id);
+                                      }}
+                                      title="Remover do semestre"
+                                      className="rounded p-0.5 text-slate-500 hover:text-rose-300"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
 
@@ -753,6 +1057,7 @@ export function InteractiveFlowchart({
                               onClick={(e) => e.stopPropagation()}
                             >
                               <select
+                                disabled={bloqueado}
                                 value={mencaoParaSituacao(item.mencao)}
                                 onChange={(e) =>
                                   atualizarDisciplinaNoSemestre(sem.id, item.id, {
@@ -762,7 +1067,7 @@ export function InteractiveFlowchart({
                                   })
                                 }
                                 aria-label={`Situação de ${codUpper}`}
-                                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-65"
                               >
                                 {OPCOES_SITUACAO_SIMPLES.map((op) => (
                                   <option key={op.value} value={op.value}>
@@ -771,7 +1076,7 @@ export function InteractiveFlowchart({
                                 ))}
                               </select>
 
-                              {semestres.length > 1 && (
+                              {semestres.length > 1 && !bloqueado && (
                                 <select
                                   value={sem.id}
                                   onChange={(e) =>
@@ -785,8 +1090,13 @@ export function InteractiveFlowchart({
                                   className="ml-auto max-w-[105px] rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-300"
                                 >
                                   {semestres.map((dest) => (
-                                    <option key={dest.id} value={dest.id}>
+                                    <option
+                                      key={dest.id}
+                                      value={dest.id}
+                                      disabled={Boolean(dest.bloqueado)}
+                                    >
                                       {dest.id}
+                                      {dest.bloqueado ? " 🔒" : ""}
                                     </option>
                                   ))}
                                 </select>
@@ -812,14 +1122,21 @@ export function InteractiveFlowchart({
                       ))}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setModalSemestreId(sem.id)}
-                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-700 py-2 text-xs font-medium text-slate-300 hover:border-sky-500 hover:text-sky-300"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Adicionar disciplina
-                    </button>
+                    {bloqueado ? (
+                      <div className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/50 py-2 text-[11px] text-slate-400">
+                        <Lock className="h-3 w-3 text-amber-300" />
+                        Semestre bloqueado
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setModalSemestreId(sem.id)}
+                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-700 py-2 text-xs font-medium text-slate-300 hover:border-sky-500 hover:text-sky-300"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Adicionar disciplina
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -843,7 +1160,9 @@ export function InteractiveFlowchart({
                 }`}
               >
                 {aba === "DISPONIVEL" &&
-                  `Disponíveis agora (${obrigPendentesPorAba.DISPONIVEL.length})`}
+                  (semestreParaAlocar
+                    ? `Disponíveis em ${semestreParaAlocar} (${obrigPendentesPorAba.DISPONIVEL.length})`
+                    : `Disponíveis agora (${obrigPendentesPorAba.DISPONIVEL.length})`)}
                 {aba === "BLOQUEADA" &&
                   `Bloqueadas (${obrigPendentesPorAba.BLOQUEADA.length})`}
                 {aba === "OMITIDA" &&
@@ -854,17 +1173,21 @@ export function InteractiveFlowchart({
 
           {semestres.length > 0 && (
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-400">Alocar em:</span>
+              <span className="text-slate-400">Alocar / simular em:</span>
               <select
                 value={semestreParaAlocar}
                 onChange={(e) => setSemestreAlvoAlocacao(e.target.value)}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
               >
-                {semestres.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.id} ({s.status})
-                  </option>
-                ))}
+                {semestres.filter((s) => !s.bloqueado).length === 0 ? (
+                  <option value="">Novo semestre planejado</option>
+                ) : (
+                  semestres.map((s) => (
+                    <option key={s.id} value={s.id} disabled={Boolean(s.bloqueado)}>
+                      {s.id} ({s.status}){s.bloqueado ? " — Bloqueado" : ""}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           )}
@@ -880,6 +1203,10 @@ export function InteractiveFlowchart({
               const omitidaManual = configuracao.codigosOmitidosManualmente
                 .map((c) => c.toUpperCase())
                 .includes(disc.codigo.toUpperCase());
+              const regraSazonal = formatarRegraOfertaSazonal(disc.codigo);
+              const compativelSazonal = semestreParaAlocar
+                ? ofertaCompativelComSemestre(disc.codigo, semestreParaAlocar)
+                : true;
 
               return (
                 <div
@@ -918,8 +1245,8 @@ export function InteractiveFlowchart({
 
                     <p className="mt-1 font-medium text-slate-200">{disc.nome}</p>
 
-                    {(disc.isExtensao || disc.isEstagio) && (
-                      <div className="mt-1.5 flex gap-1">
+                    {(disc.isExtensao || disc.isEstagio || regraSazonal) && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
                         {disc.isExtensao && (
                           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
                             Extensão
@@ -928,6 +1255,20 @@ export function InteractiveFlowchart({
                         {disc.isEstagio && (
                           <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-300">
                             Estágio
+                          </span>
+                        )}
+                        {regraSazonal && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] ${
+                              compativelSazonal
+                                ? "bg-sky-500/15 text-sky-300"
+                                : "bg-amber-500/20 text-amber-300"
+                            }`}
+                          >
+                            {regraSazonal}
+                            {!compativelSazonal && semestreParaAlocar
+                              ? ` (fora de ${semestreParaAlocar})`
+                              : ""}
                           </span>
                         )}
                       </div>
@@ -958,14 +1299,162 @@ export function InteractiveFlowchart({
         )}
       </section>
 
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BookMarked className="h-4 w-4 text-sky-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                Optativas &amp; Módulo Livre ({optativasTabelaFiltradas.length} disponíveis)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Busque por nome ou código para alocar diretamente em{" "}
+                <strong className="text-sky-300">
+                  {semestreParaAlocar || "novo semestre planejado"}
+                </strong>
+                .
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={buscaOptativas}
+                onChange={(e) => setBuscaOptativas(e.target.value)}
+                placeholder="Buscar optativa por nome ou código..."
+                className="w-64 rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={escopoOptTabela}
+              onChange={(e) =>
+                setEscopoOptTabela(e.target.value as "MEU_CURSO" | "TODAS_UNB")
+              }
+              aria-label="Escopo da tabela de optativas"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            >
+              <option value="MEU_CURSO">Optativas da matriz</option>
+              <option value="TODAS_UNB">Todas da UnB (Optativas + Módulo Livre)</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setSubAba("OPTATIVAS")}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500"
+            >
+              Abrir filtros avançados
+            </button>
+          </div>
+        </div>
+
+        <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200/90">
+          Aviso: devido às ofertas semestrais, nem sempre será possível cursar todas as
+          optativas exatamente como planejadas — priorize montar a grade principalmente em
+          volta das obrigatórias.
+        </p>
+
+        <div className="max-h-[340px] overflow-auto rounded-lg border border-slate-800">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead className="sticky top-0 bg-slate-950 text-[11px] text-slate-400">
+              <tr className="border-b border-slate-800">
+                <th className="px-3 py-2">Código</th>
+                <th className="px-3 py-2">Disciplina</th>
+                <th className="px-3 py-2">Créditos</th>
+                <th className="px-3 py-2">Tipo / Situação</th>
+                <th className="px-3 py-2 text-right">Ação</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 bg-slate-950/50">
+              {optativasTabelaFiltradas.slice(0, 60).map((item) => {
+                const discMatriz = matriz.disciplinas[item.codigo];
+                const ehOptativaMatriz = discMatriz?.natureza === "OPTATIVA";
+                const st = statusPorCodigoAlvo.get(item.codigo);
+                const regraSazonal = formatarRegraOfertaSazonal(item.codigo);
+
+                return (
+                  <tr key={item.codigo} className="hover:bg-slate-900/70">
+                    <td className="px-3 py-2 font-mono font-semibold text-slate-100">
+                      {item.codigo}
+                    </td>
+                    <td className="px-3 py-2 text-slate-200">
+                      <div>{item.nome}</div>
+                      {discMatriz?.preRequisitos && (
+                        <div className="text-[10px] text-slate-400">
+                          Pré: {formatarExpressao(discMatriz.preRequisitos)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-slate-300">
+                      {item.creditos} cr ({item.cargaHoraria}h)
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            ehOptativaMatriz
+                              ? "bg-sky-500/15 text-sky-300"
+                              : "bg-purple-500/15 text-purple-300"
+                          }`}
+                        >
+                          {ehOptativaMatriz ? "Optativa" : "Módulo Livre"}
+                        </span>
+                        {st && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                            {st}
+                          </span>
+                        )}
+                        {regraSazonal && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            {regraSazonal}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleAlocarOptativaTabela(item)}
+                        className="inline-flex items-center gap-1 rounded bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {semestreParaAlocar ? `Em ${semestreParaAlocar}` : "Alocar"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {optativasTabelaFiltradas.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-400">
+                    Nenhuma optativa encontrada para &quot;{buscaOptativas}&quot;.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {optativasTabelaFiltradas.length > 60 && (
+          <p className="text-[11px] text-slate-400">
+            Exibindo as 60 primeiras de {optativasTabelaFiltradas.length} matérias. Use a busca
+            acima para localizar uma disciplina específica.
+          </p>
+        )}
+      </section>
+
       {modalSemestre && (
         <AddCourseModal
           semestre={modalSemestre}
           matriz={matriz}
-          statusPorCodigo={statusPorCodigo}
+          statusPorCodigo={statusPorCodigoParaModal}
           onAdd={(entrada) => adicionarDisciplinaNoSemestre(modalSemestre.id, entrada)}
           onClose={() => setModalSemestreId(null)}
         />
+      )}
+        </>
       )}
     </div>
   );

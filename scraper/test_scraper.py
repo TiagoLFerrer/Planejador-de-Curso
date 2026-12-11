@@ -276,7 +276,14 @@ class TestSigaaHtmlParsers(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            self.assertEqual(collect_discipline_codes(cursos_dir), ["MAT0045"])
+            self.assertEqual(
+                collect_discipline_codes(cursos_dir, include_optativas=False),
+                ["MAT0045"],
+            )
+            self.assertEqual(
+                collect_discipline_codes(cursos_dir, include_optativas=True),
+                ["CIC0100", "MAT0045"],
+            )
 
             oferta_dir = tmp_path / "oferta"
             idx = write_oferta_snapshots(
