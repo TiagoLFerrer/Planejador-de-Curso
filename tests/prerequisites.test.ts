@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   avaliarExpressao,
+  coRequisitosSatisfeitos,
   disciplinaCumprida,
+  formatarCoRequisitos,
   formatarExpressao,
   preRequisitosSatisfeitos,
 } from "../src/core/prerequisites/evaluator";
@@ -110,5 +112,49 @@ describe("Avaliador de pré-requisitos e equivalências do SIGAA", () => {
       ],
     });
     expect(texto).toBe("(CIC0004 E MAT0025) OU EST0023");
+  });
+
+  it("reconhece equivalências globais fora da matriz e correquisitos com OU", () => {
+    const fis3Exp = makeDisciplina({
+      codigo: "IFD0181",
+      coRequisitos: ["IFD0179", "IFD0055"],
+      coRequisitosExpr: {
+        tipo: "OU",
+        filhos: [
+          { tipo: "DISCIPLINA", codigo: "IFD0179" },
+          { tipo: "DISCIPLINA", codigo: "IFD0055" },
+        ],
+      },
+    });
+    expect(formatarCoRequisitos(fis3Exp)).toBe("IFD0179 OU IFD0055");
+    expect(
+      coRequisitosSatisfeitos(fis3Exp, { codigosCumpridos: new Set(["IFD0179"]) })
+    ).toBe(true);
+    expect(
+      coRequisitosSatisfeitos(fis3Exp, { codigosCumpridos: new Set(["IFD0055"]) })
+    ).toBe(true);
+    expect(coRequisitosSatisfeitos(fis3Exp, { codigosCumpridos: new Set() })).toBe(false);
+
+    // Equivalência vinda do índice global (quando IFD0175 não está na matriz)
+    const fis2Exp = makeDisciplina({
+      codigo: "IFD0177",
+      coRequisitos: ["IFD0175"],
+      coRequisitosExpr: { tipo: "DISCIPLINA", codigo: "IFD0175" },
+    });
+    expect(
+      coRequisitosSatisfeitos(fis2Exp, {
+        codigosCumpridos: new Set(["IFD0013"]),
+        disciplinasMatriz: { IFD0177: fis2Exp },
+        equivalenciasGlobais: {
+          IFD0175: {
+            tipo: "OU",
+            filhos: [
+              { tipo: "DISCIPLINA", codigo: "IFD0013" },
+              { tipo: "DISCIPLINA", codigo: "IFD0217" },
+            ],
+          },
+        },
+      })
+    ).toBe(true);
   });
 });

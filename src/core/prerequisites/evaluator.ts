@@ -7,6 +7,8 @@ export interface ContextoAvaliacao {
   cargaHorariaAcumulada?: number;
   /** Catálogo da matriz para verificar equivalências cruzadas. */
   disciplinasMatriz?: Record<string, DisciplinaMatriz>;
+  /** Índice global de equivalências da UnB (usado quando o código alvo não está na matriz). */
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>;
 }
 
 /**
@@ -27,12 +29,14 @@ export function avaliarExpressao(
       if (contexto.codigosCumpridos.has(codigo)) {
         return true;
       }
-      // Verifica equivalências cadastradas para o código alvo evitando ciclos
-      const alvo = contexto.disciplinasMatriz?.[codigo];
-      if (alvo?.equivalencias && !visitados.has(codigo)) {
+      // Verifica equivalências na matriz atual ou no índice global da UnB evitando ciclos
+      const equivalenciasAlvo =
+        contexto.disciplinasMatriz?.[codigo]?.equivalencias ??
+        contexto.equivalenciasGlobais?.[codigo];
+      if (equivalenciasAlvo && !visitados.has(codigo)) {
         const proximoVisitados = new Set(visitados);
         proximoVisitados.add(codigo);
-        return avaliarExpressao(alvo.equivalencias, contexto, proximoVisitados);
+        return avaliarExpressao(equivalenciasAlvo, contexto, proximoVisitados);
       }
       return false;
     }
@@ -66,11 +70,14 @@ export function disciplinaCumprida(
   disciplina: DisciplinaMatriz,
   contexto: ContextoAvaliacao
 ): boolean {
-  if (contexto.codigosCumpridos.has(disciplina.codigo.toUpperCase())) {
+  const codigo = disciplina.codigo.toUpperCase();
+  if (contexto.codigosCumpridos.has(codigo)) {
     return true;
   }
-  if (disciplina.equivalencias) {
-    return avaliarExpressao(disciplina.equivalencias, contexto, new Set([disciplina.codigo.toUpperCase()]));
+  const equivalencias =
+    disciplina.equivalencias ?? contexto.equivalenciasGlobais?.[codigo];
+  if (equivalencias) {
+    return avaliarExpressao(equivalencias, contexto, new Set([codigo]));
   }
   return false;
 }
@@ -83,6 +90,56 @@ export function preRequisitosSatisfeitos(
   contexto: ContextoAvaliacao
 ): boolean {
   return avaliarExpressao(disciplina.preRequisitos, contexto);
+}
+
+/**
+ * Devolve a árvore lógica de correquisitos (preservando E/OU quando disponível).
+ */
+export function obterExpressaoCoRequisitos(
+  disciplina: DisciplinaMatriz
+): ExpressaoLogica | null {
+  if (disciplina.coRequisitosExpr) {
+    return disciplina.coRequisitosExpr;
+  }
+  const lista = (disciplina.coRequisitos ?? [])
+    .map((c) => c.trim().toUpperCase())
+    .filter(Boolean);
+  if (lista.length === 0) {
+    return null;
+  }
+  if (lista.length === 1) {
+    return { tipo: "DISCIPLINA", codigo: lista[0] };
+  }
+  return {
+    tipo: "E",
+    filhos: lista.map((codigo) => ({ tipo: "DISCIPLINA", codigo })),
+  };
+}
+
+/**
+ * Verifica se os correquisitos de uma disciplina foram atendidos (no mesmo semestre ou antes,
+ * considerando equivalências).
+ */
+export function coRequisitosSatisfeitos(
+  disciplina: DisciplinaMatriz,
+  contextoAteMesmoSemestre: ContextoAvaliacao
+): boolean {
+  const expr = obterExpressaoCoRequisitos(disciplina);
+  if (!expr) {
+    return true;
+  }
+  return avaliarExpressao(expr, contextoAteMesmoSemestre);
+}
+
+/**
+ * Formata a expressão de correquisitos para exibição legível.
+ */
+export function formatarCoRequisitos(disciplina: DisciplinaMatriz): string {
+  const expr = obterExpressaoCoRequisitos(disciplina);
+  if (!expr) {
+    return "";
+  }
+  return formatarExpressao(expr);
 }
 
 /**

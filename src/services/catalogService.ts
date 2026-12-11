@@ -2,11 +2,13 @@ import type {
   ArquivoCurso,
   CatalogoCursos,
   CatalogoOptativas,
+  ExpressaoLogica,
   OptativaGlobalCompacta,
 } from "../types/curriculum";
 
 let catalogoCache: CatalogoCursos | null = null;
 let optativasCache: CatalogoOptativas | null = null;
+let equivalenciasCache: Record<string, ExpressaoLogica> | null = null;
 const cursoCache = new Map<string, ArquivoCurso>();
 
 function resolveDataUrl(relativePath: string): string {
@@ -76,8 +78,28 @@ export async function carregarCatalogoOptativas(): Promise<CatalogoOptativas> {
   return normalizado;
 }
 
+export async function carregarEquivalenciasGlobais(): Promise<
+  Record<string, ExpressaoLogica>
+> {
+  if (equivalenciasCache) {
+    return equivalenciasCache;
+  }
+  try {
+    const response = await fetch(resolveDataUrl("equivalencias_unb.json"));
+    if (!response.ok) {
+      return {};
+    }
+    const data = (await response.json()) as Record<string, ExpressaoLogica>;
+    equivalenciasCache = data ?? {};
+    return equivalenciasCache;
+  } catch {
+    return {};
+  }
+}
+
 export function limparCacheCatalogo(): void {
   catalogoCache = null;
   optativasCache = null;
+  equivalenciasCache = null;
   cursoCache.clear();
 }

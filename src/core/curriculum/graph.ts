@@ -8,7 +8,10 @@ import type {
 } from "../../types/curriculum";
 import {
   avaliarExpressao,
+  coRequisitosSatisfeitos,
   disciplinaCumprida,
+  formatarExpressao,
+  obterExpressaoCoRequisitos,
   preRequisitosSatisfeitos,
   type ContextoAvaliacao,
 } from "../prerequisites/evaluator";
@@ -96,7 +99,10 @@ export function construirGrafoDependencias(matriz: MatrizCurricular): GrafoDepen
   for (const disc of Object.values(matriz.disciplinas)) {
     const codigo = disc.codigo.toUpperCase();
     const pres = extrairCodigosDaExpressao(disc.preRequisitos);
-    const cos = disc.coRequisitos.map((c) => c.toUpperCase());
+    const coExpr = obterExpressaoCoRequisitos(disc);
+    const cos = coExpr
+      ? extrairCodigosDaExpressao(coExpr)
+      : disc.coRequisitos.map((c) => c.toUpperCase());
 
     const preSet = garantirSet(preRequisitosPorCodigo, codigo);
     for (const pre of pres) {
@@ -182,7 +188,8 @@ export function calcularMapaStatus(
   matriz: MatrizCurricular,
   semestres: SemestreUsuario[],
   configuracao: ConfiguracaoOtimizacao,
-  cargaHorariaExtrasHoras = 0
+  cargaHorariaExtrasHoras = 0,
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>
 ): Map<string, StatusDisciplinaFluxo> {
   const codigosAprovados = new Set<string>();
   const codigosEmCurso = new Set<string>();
@@ -223,22 +230,26 @@ export function calcularMapaStatus(
     codigosCumpridos: codigosAprovados,
     cargaHorariaAcumulada: cargaHorariaDisciplinas + cargaHorariaExtrasHoras,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
 
   const contextoEmCurso: ContextoAvaliacao = {
     codigosCumpridos: codigosEmCurso,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
 
   const contextoPlanejado: ContextoAvaliacao = {
     codigosCumpridos: codigosPlanejados,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
 
   const contextoPreReq: ContextoAvaliacao = {
     codigosCumpridos: codigosParaPreReq,
     cargaHorariaAcumulada: cargaHorariaParaPreReq,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
 
   const resultado = new Map<string, StatusDisciplinaFluxo>();
@@ -283,23 +294,37 @@ export function calcularMapaStatusParaSemestreAlvo(
   semestres: SemestreUsuario[],
   semestreAlvoId: string | null | undefined,
   configuracao: ConfiguracaoOtimizacao,
-  cargaHorariaExtrasHoras = 0
+  cargaHorariaExtrasHoras = 0,
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>
 ): Map<string, StatusDisciplinaFluxo> {
   if (!semestreAlvoId) {
-    return calcularMapaStatus(matriz, semestres, configuracao, cargaHorariaExtrasHoras);
+    return calcularMapaStatus(
+      matriz,
+      semestres,
+      configuracao,
+      cargaHorariaExtrasHoras,
+      equivalenciasGlobais
+    );
   }
 
   const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
   const alvoIdx = ordenados.findIndex((s) => s.id === semestreAlvoId);
   if (alvoIdx < 0) {
-    return calcularMapaStatus(matriz, semestres, configuracao, cargaHorariaExtrasHoras);
+    return calcularMapaStatus(
+      matriz,
+      semestres,
+      configuracao,
+      cargaHorariaExtrasHoras,
+      equivalenciasGlobais
+    );
   }
 
   const statusGlobal = calcularMapaStatus(
     matriz,
     semestres,
     configuracao,
-    cargaHorariaExtrasHoras
+    cargaHorariaExtrasHoras,
+    equivalenciasGlobais
   );
 
   const cumpridosAntesAlvo = new Set<string>();
@@ -325,6 +350,7 @@ export function calcularMapaStatusParaSemestreAlvo(
     codigosCumpridos: cumpridosAntesAlvo,
     cargaHorariaAcumulada: chAntesAlvo,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
 
   const resultado = new Map<string, StatusDisciplinaFluxo>(statusGlobal);
@@ -347,7 +373,8 @@ export function calcularMapaStatusParaSemestreAlvo(
  */
 export function validarPreRequisitosPorSemestre(
   matriz: MatrizCurricular,
-  semestres: SemestreUsuario[]
+  semestres: SemestreUsuario[],
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>
 ): Map<string, string[]> {
   const alertas = new Map<string, string[]>();
   const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
@@ -367,6 +394,14 @@ export function validarPreRequisitosPorSemestre(
       codigosCumpridos: cumpridosAntes,
       cargaHorariaAcumulada: cargaHorariaAntes,
       disciplinasMatriz: matriz.disciplinas,
+      equivalenciasGlobais,
+    };
+
+    const contextoAteMesmoSemestre: ContextoAvaliacao = {
+      codigosCumpridos: new Set([...cumpridosAntes, ...codigosNoSemestreAtual]),
+      cargaHorariaAcumulada: cargaHorariaAntes,
+      disciplinasMatriz: matriz.disciplinas,
+      equivalenciasGlobais,
     };
 
     for (const item of sem.disciplinas) {
@@ -394,16 +429,11 @@ export function validarPreRequisitosPorSemestre(
         }
       }
 
-      for (const co of disc.coRequisitos) {
-        const coUpper = co.toUpperCase();
-        const coAtendidoAntes = avaliarExpressao(
-          { tipo: "DISCIPLINA", codigo: coUpper },
-          contextoAntes
+      const coExpr = obterExpressaoCoRequisitos(disc);
+      if (coExpr && !coRequisitosSatisfeitos(disc, contextoAteMesmoSemestre)) {
+        avisosItem.push(
+          `Correquisito ausente neste semestre ou anteriores: ${formatarExpressao(coExpr)}`
         );
-        const coNoMesmoSemestre = codigosNoSemestreAtual.has(coUpper);
-        if (!coAtendidoAntes && !coNoMesmoSemestre) {
-          avisosItem.push(`Correquisito ausente neste semestre ou anteriores: ${coUpper}`);
-        }
       }
 
       if (

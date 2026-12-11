@@ -19,13 +19,21 @@ import { PlanToolbar } from "./components/PlanToolbar";
 import { ProgressSummary } from "./components/ProgressSummary";
 import { calcularMapaStatus } from "./core/curriculum/graph";
 import { calcularResumoProgresso } from "./core/curriculum/progress";
-import { formatarExpressao } from "./core/prerequisites/evaluator";
-import { carregarCatalogoCursos, carregarCurso } from "./services/catalogService";
+import {
+  formatarCoRequisitos,
+  formatarExpressao,
+} from "./core/prerequisites/evaluator";
+import {
+  carregarCatalogoCursos,
+  carregarCurso,
+  carregarEquivalenciasGlobais,
+} from "./services/catalogService";
 import { usePlanStore } from "./store/usePlanStore";
 import type {
   ArquivoCurso,
   CatalogoCursos,
   DisciplinaMatriz,
+  ExpressaoLogica,
   MatrizCurricular,
 } from "./types/curriculum";
 
@@ -38,6 +46,9 @@ type AbaPrincipal =
 
 export default function App() {
   const [catalogo, setCatalogo] = useState<CatalogoCursos | null>(null);
+  const [equivalenciasGlobais, setEquivalenciasGlobais] = useState<
+    Record<string, ExpressaoLogica>
+  >({});
   const [cursoSelecionado, setCursoSelecionado] = useState<ArquivoCurso | null>(null);
   const [abaAtiva, setAbaAtiva] = useState<AbaPrincipal>("FLUXOGRAMA");
   const [erro, setErro] = useState<string | null>(null);
@@ -53,6 +64,7 @@ export default function App() {
   const selecionarMatriz = usePlanStore((s) => s.selecionarMatriz);
 
   useEffect(() => {
+    carregarEquivalenciasGlobais().then((eqs) => setEquivalenciasGlobais(eqs));
     carregarCatalogoCursos()
       .then((data) => {
         setCatalogo(data);
@@ -120,15 +132,27 @@ export default function App() {
     if (!matrizAtual) {
       return new Map();
     }
-    return calcularMapaStatus(matrizAtual, semestres, configuracao, horasExtras);
-  }, [matrizAtual, semestres, configuracao, horasExtras]);
+    return calcularMapaStatus(
+      matrizAtual,
+      semestres,
+      configuracao,
+      horasExtras,
+      equivalenciasGlobais
+    );
+  }, [matrizAtual, semestres, configuracao, horasExtras, equivalenciasGlobais]);
 
   const resumoProgresso = useMemo(() => {
     if (!matrizAtual) {
       return null;
     }
-    return calcularResumoProgresso(matrizAtual, semestres, atividadesExtras, configuracao);
-  }, [matrizAtual, semestres, atividadesExtras, configuracao]);
+    return calcularResumoProgresso(
+      matrizAtual,
+      semestres,
+      atividadesExtras,
+      configuracao,
+      equivalenciasGlobais
+    );
+  }, [matrizAtual, semestres, atividadesExtras, configuracao, equivalenciasGlobais]);
 
   const obrigatoriasOficiaisPorSemestre = useMemo(() => {
     if (!matrizAtual) {
@@ -287,6 +311,7 @@ export default function App() {
                 resumo={resumoProgresso}
                 catalogoCursos={catalogo}
                 statusPorCodigo={statusPorCodigo}
+                equivalenciasGlobais={equivalenciasGlobais}
                 onOpenPdfImporter={() => setMostrarImportadorPdf(true)}
               />
             )}
@@ -294,6 +319,7 @@ export default function App() {
             {abaAtiva === "OTIMIZADOR" && (
               <OptimizerPanel
                 matriz={matrizAtual}
+                equivalenciasGlobais={equivalenciasGlobais}
                 onApplied={() => setAbaAtiva("FLUXOGRAMA")}
               />
             )}
@@ -301,6 +327,7 @@ export default function App() {
             {abaAtiva === "PROXIMO_SEMESTRE" && (
               <NextSemesterPlanner
                 matriz={matrizAtual}
+                equivalenciasGlobais={equivalenciasGlobais}
                 onAppliedToFlowchart={() => setAbaAtiva("FLUXOGRAMA")}
               />
             )}
@@ -376,10 +403,10 @@ export default function App() {
                               </p>
                             )}
 
-                            {disc.coRequisitos.length > 0 && (
+                            {(disc.coRequisitosExpr || disc.coRequisitos.length > 0) && (
                               <p className="mt-0.5 text-[11px] text-cyan-300/90">
                                 <span className="font-semibold">Co:</span>{" "}
-                                {disc.coRequisitos.join(", ")}
+                                {formatarCoRequisitos(disc)}
                               </p>
                             )}
                           </article>

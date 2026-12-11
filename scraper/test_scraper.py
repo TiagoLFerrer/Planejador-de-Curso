@@ -182,15 +182,47 @@ class TestSigaaHtmlParsers(unittest.TestCase):
           <tr><th>C&#243;digo:</th><td>CIC0090</td></tr>
           <tr><th>Nome:</th><td>ESTRUTURAS DE DADOS</td></tr>
           <tr><th>Pr&#233;-Requisitos:</th><td>( ( <ACRONYM>CIC0004</ACRONYM> ) )</td></tr>
-          <tr><th>Co-Requisitos:</th><td>-</td></tr>
+          <tr><th>Co-Requisitos:</th><td>( <ACRONYM>IFD0179</ACRONYM> OU <ACRONYM>IFD0055</ACRONYM> )</td></tr>
           <tr><th>Equival&#234;ncias:</th><td>( <ACRONYM>CIC0015</ACRONYM> )</td></tr>
           <tr><td>Carga Hor&#225;ria de Aula Extensionista - Presencial</td><td>0h</td></tr>
         </table>
         """
         detail = parse_component_detail_html(detail_sample)
         self.assertEqual(detail["preRequisitos"], {"tipo": "DISCIPLINA", "codigo": "CIC0004"})
+        self.assertEqual(
+            detail["coRequisitosExpr"],
+            {
+                "tipo": "OU",
+                "filhos": [
+                    {"tipo": "DISCIPLINA", "codigo": "IFD0179"},
+                    {"tipo": "DISCIPLINA", "codigo": "IFD0055"},
+                ],
+            },
+        )
         self.assertEqual(detail["equivalencias"], {"tipo": "DISCIPLINA", "codigo": "CIC0015"})
         self.assertFalse(detail["isExtensao"])
+
+        detail_and = """
+        <table class="visualizacao">
+          <tr><th>Tipo do Componente Curricular: </th><td>DISCIPLINA</td></tr>
+          <tr><th>C&#243;digo:</th><td>ENF0058</td></tr>
+          <tr><th>Nome:</th><td>ESTAGIO</td></tr>
+          <tr><th>Pr&#233;-Requisitos:</th><td>-</td></tr>
+          <tr><th>Co-Requisitos:</th><td>( ENF0054 E ENF0057 )</td></tr>
+          <tr><th>Equival&#234;ncias:</th><td>-</td></tr>
+        </table>
+        """
+        parsed_and = parse_component_detail_html(detail_and)
+        self.assertEqual(
+            parsed_and["coRequisitosExpr"],
+            {
+                "tipo": "E",
+                "filhos": [
+                    {"tipo": "DISCIPLINA", "codigo": "ENF0054"},
+                    {"tipo": "DISCIPLINA", "codigo": "ENF0057"},
+                ],
+            },
+        )
 
     def test_build_optativas_index(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

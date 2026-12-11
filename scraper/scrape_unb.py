@@ -81,33 +81,41 @@ def build_course_matrices(
 
         disciplinas: dict[str, dict[str, Any]] = {}
         extensao_ch_sum = 0
+        cache_by_code = {
+            v["codigo"].upper(): v
+            for v in component_cache.values()
+            if isinstance(v, dict) and v.get("codigo")
+        }
 
         for comp in report["componentes"]:
             comp_id = comp["idComponente"]
             should_fetch_detail = comp["natureza"] == "OBRIGATORIA" or fetch_optativas_details
 
             detail: dict[str, Any] | None = None
-            if should_fetch_detail and comp_id:
+            if comp_id:
                 if cache_lock:
                     with cache_lock:
                         detail = component_cache.get(comp_id)
                 else:
                     detail = component_cache.get(comp_id)
 
-                if detail is None:
-                    try:
-                        fetched = client.fetch_component_detail(course_id, comp_id, report_session)
-                        if cache_lock:
-                            with cache_lock:
-                                component_cache[comp_id] = fetched
-                        else:
+            if detail is None:
+                detail = cache_by_code.get(comp["codigo"].upper())
+
+            if should_fetch_detail and comp_id and detail is None:
+                try:
+                    fetched = client.fetch_component_detail(course_id, comp_id, report_session)
+                    if cache_lock:
+                        with cache_lock:
                             component_cache[comp_id] = fetched
-                        detail = fetched
-                    except Exception as exc:
-                        print(
-                            f"  [aviso] Falha ao detalhar {comp['codigo']} (id={comp_id}): {exc}",
-                            file=sys.stderr,
-                        )
+                    else:
+                        component_cache[comp_id] = fetched
+                    detail = fetched
+                except Exception as exc:
+                    print(
+                        f"  [aviso] Falha ao detalhar {comp['codigo']} (id={comp_id}): {exc}",
+                        file=sys.stderr,
+                    )
 
             ch_ext = detail.get("chExtensionista", 0) if detail else 0
             ext_flag = detail["isExtensao"] if detail else is_extensao(comp["nome"], "", ch_ext)
@@ -117,7 +125,7 @@ def build_course_matrices(
                 extensao_ch_sum += ch_ext or comp["cargaHoraria"]
 
             codigo = comp["codigo"]
-            disciplinas[codigo] = {
+            entry: dict[str, Any] = {
                 "codigo": codigo,
                 "nome": comp["nome"],
                 "creditos": comp["creditos"],
@@ -128,11 +136,24 @@ def build_course_matrices(
                 "isEstagio": est_flag,
                 "chExtensionista": ch_ext,
                 "preRequisitos": detail["preRequisitos"] if detail else None,
-                "preRequisitosRaw": detail["preRequisitosRaw"] if detail else "",
                 "coRequisitos": detail["coRequisitos"] if detail else [],
-                "equivalencias": detail["equivalencias"] if detail else None,
-                "equivalenciasRaw": detail["equivalenciasRaw"] if detail else "",
+                "equivalencias": (
+                    detail["equivalencias"]
+                    if detail and comp["natureza"] == "OBRIGATORIA"
+                    else None
+                ),
             }
+            pre_raw = (detail.get("preRequisitosRaw", "") if detail else "").strip()
+            if pre_raw and pre_raw != "-":
+                entry["preRequisitosRaw"] = pre_raw
+            co_expr = detail.get("coRequisitosExpr") if detail else None
+            if co_expr:
+                entry["coRequisitosExpr"] = co_expr
+            eq_raw = (detail.get("equivalenciasRaw", "") if detail else "").strip()
+            if comp["natureza"] == "OBRIGATORIA" and eq_raw and eq_raw != "-":
+                entry["equivalenciasRaw"] = eq_raw
+
+            disciplinas[codigo] = entry
 
         ch_obrig = report["cargaHorariaObrigatoria"]
         ch_opt = report["cargaHorariaOptativaMinima"]
@@ -219,6 +240,36 @@ def rebuild_courses_index(courses: list[dict[str, Any]], output_dir: Path) -> di
         "totalComMatrizes": sum(1 for e in entries if e["possuiDados"]),
         "cursos": entries,
     }
+
+
+def build_equivalencias_index(
+    output_dir: Path, component_cache: dict[str, dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Constrói mapa compacto global { CODIGO: ExpressaoLogica } de equivalências da UnB."""
+    equivalencias: dict[str, Any] = {}
+    cursos_dir = output_dir / "cursos"
+
+    if cursos_dir.exists():
+        for course_file in sorted(cursos_dir.glob("*.json")):
+            payload = load_json_if_exists(course_file)
+            if not payload:
+                continue
+            for matriz in payload.get("matrizes", []):
+                for cod, disc in matriz.get("disciplinas", {}).items():
+                    eq = disc.get("equivalencias")
+                    if eq and cod.upper() not in equivalencias:
+                        equivalencias[cod.upper()] = eq
+
+    if component_cache:
+        for comp in component_cache.values():
+            if not isinstance(comp, dict):
+                continue
+            cod = str(comp.get("codigo", "")).strip().upper()
+            eq = comp.get("equivalencias")
+            if cod and eq and cod not in equivalencias:
+                equivalencias[cod] = eq
+
+    return dict(sorted(equivalencias.items()))
 
 
 def main() -> int:
@@ -353,6 +404,13 @@ def main() -> int:
     print(
         f"Índice salvo em {output_dir / 'cursos.json'} "
         f"({index_payload['totalComMatrizes']}/{index_payload['totalCursos']} cursos com matrizes)."
+    )
+
+    eq_payload = build_equivalencias_index(output_dir, component_cache)
+    save_json(output_dir / "equivalencias_unb.json", eq_payload, compact=True)
+    print(
+        f"Equivalências salvas em {output_dir / 'equivalencias_unb.json'} "
+        f"({len(eq_payload)} disciplinas)."
     )
     return 0 if stats["erros"] == 0 else 1
 

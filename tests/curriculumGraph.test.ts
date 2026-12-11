@@ -405,4 +405,82 @@ describe("Grafo Curricular e Status de Fluxograma", () => {
     expect(alertas.get("a3")).toEqual(["Oferta usual apenas no 1º semestre do ano"]);
     expect(alertas.has("g3")).toBe(false);
   });
+
+  it("valida Física 3 Exp (correquisito OU) e Física 2 Exp (correquisito por equivalência) no mesmo semestre", () => {
+    const base = makeMatriz();
+    const matriz: MatrizCurricular = {
+      ...base,
+      disciplinas: {
+        IFD0179: makeDisc({ codigo: "IFD0179", nome: "FISICA 3" }),
+        IFD0055: makeDisc({ codigo: "IFD0055", nome: "ELETROMAGNETISMO" }),
+        IFD0181: makeDisc({
+          codigo: "IFD0181",
+          nome: "FISICA 3 EXPERIMENTAL",
+          coRequisitos: ["IFD0179", "IFD0055"],
+          coRequisitosExpr: {
+            tipo: "OU",
+            filhos: [
+              { tipo: "DISCIPLINA", codigo: "IFD0179" },
+              { tipo: "DISCIPLINA", codigo: "IFD0055" },
+            ],
+          },
+        }),
+        IFD0177: makeDisc({
+          codigo: "IFD0177",
+          nome: "FISICA 2 EXPERIMENTAL",
+          coRequisitos: ["IFD0175"],
+          coRequisitosExpr: { tipo: "DISCIPLINA", codigo: "IFD0175" },
+        }),
+        IFD0013: makeDisc({ codigo: "IFD0013", nome: "ONDAS, OPTICA E TERMODINAMICA" }),
+      },
+    };
+
+    const equivalenciasGlobais = {
+      IFD0175: {
+        tipo: "OU" as const,
+        filhos: [
+          { tipo: "DISCIPLINA" as const, codigo: "IFD0013" },
+          { tipo: "DISCIPLINA" as const, codigo: "IFD0217" },
+        ],
+      },
+    };
+
+    // Caso válido: Física 3 Exp com IFD0179 (sem IFD0055) + Física 2 Exp com equivalente IFD0013
+    const ok = validarPreRequisitosPorSemestre(
+      matriz,
+      [
+        {
+          id: "2027.1",
+          ordem: 1,
+          status: "PLANEJADO",
+          disciplinas: [
+            { id: "c1", codigo: "IFD0179", creditos: 4, mencao: "PLANEJADA" },
+            { id: "c2", codigo: "IFD0181", creditos: 2, mencao: "PLANEJADA" },
+            { id: "c3", codigo: "IFD0013", creditos: 4, mencao: "PLANEJADA" },
+            { id: "c4", codigo: "IFD0177", creditos: 2, mencao: "PLANEJADA" },
+          ],
+        },
+      ],
+      equivalenciasGlobais
+    );
+    expect(ok.has("c2")).toBe(false);
+    expect(ok.has("c4")).toBe(false);
+
+    // Caso inválido: Física 3 Exp sozinha -> alerta exibindo OU corretamente
+    const faltando = validarPreRequisitosPorSemestre(
+      matriz,
+      [
+        {
+          id: "2027.1",
+          ordem: 1,
+          status: "PLANEJADO",
+          disciplinas: [{ id: "f1", codigo: "IFD0181", creditos: 2, mencao: "PLANEJADA" }],
+        },
+      ],
+      equivalenciasGlobais
+    );
+    expect(faltando.get("f1")).toEqual([
+      "Correquisito ausente neste semestre ou anteriores: IFD0179 OU IFD0055",
+    ]);
+  });
 });

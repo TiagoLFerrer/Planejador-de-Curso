@@ -47,6 +47,8 @@ export interface DisciplinaMatriz {
   preRequisitos: ExpressaoLogica | null;
   preRequisitosRaw?: string;
   coRequisitos: string[];
+  coRequisitosExpr?: ExpressaoLogica | null;
+  coRequisitosRaw?: string;
   equivalencias: ExpressaoLogica | null;
   equivalenciasRaw?: string;
 }

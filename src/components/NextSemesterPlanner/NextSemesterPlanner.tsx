@@ -43,7 +43,11 @@ import {
   filtrarTurmasPorTermo,
 } from "../../services/suagrade/suaGradeClient";
 import { usePlanStore } from "../../store/usePlanStore";
-import type { MatrizCurricular, TurmaOferta } from "../../types/curriculum";
+import type {
+  ExpressaoLogica,
+  MatrizCurricular,
+  TurmaOferta,
+} from "../../types/curriculum";
 
 interface OfertaPdfImportada {
   nomeArquivo: string;
@@ -74,6 +78,7 @@ function salvarOfertasPdf(lista: OfertaPdfImportada[]): void {
 
 interface NextSemesterPlannerProps {
   matriz: MatrizCurricular;
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>;
   onAppliedToFlowchart?: () => void;
 }
 
@@ -99,6 +104,7 @@ function extrairPrefixoDepartamento(codigo: string): string {
 
 export function NextSemesterPlanner({
   matriz,
+  equivalenciasGlobais,
   onAppliedToFlowchart,
 }: NextSemesterPlannerProps) {
   const semestres = usePlanStore((s) => s.semestres);
@@ -189,8 +195,15 @@ export function NextSemesterPlanner({
       codigosCumpridos,
       cargaHorariaAcumulada,
       disciplinasMatriz: matriz.disciplinas,
+      equivalenciasGlobais,
     };
-  }, [semestres, atividadesExtras, configuracao.considerarEmCursoComoAprovadas, matriz]);
+  }, [
+    semestres,
+    atividadesExtras,
+    configuracao.considerarEmCursoComoAprovadas,
+    matriz,
+    equivalenciasGlobais,
+  ]);
 
   const turmasDosPdfsFiltradas = useMemo(() => {
     const todasPdfs = ofertasPdf.flatMap((arq) => arq.turmas);

@@ -4,6 +4,7 @@ import type {
   ConfiguracaoOtimizacao,
   DisciplinaMatriz,
   DisciplinaNoSemestre,
+  ExpressaoLogica,
   MatrizCurricular,
   SemestreUsuario,
 } from "../../types/curriculum";
@@ -15,8 +16,10 @@ import {
 } from "../curriculum/graph";
 import { ofertaCompativelComSemestre } from "../curriculum/seasonalOfferings";
 import {
+  avaliarExpressao,
   disciplinaCumprida,
   formatarExpressao,
+  obterExpressaoCoRequisitos,
   preRequisitosSatisfeitos,
   type ContextoAvaliacao,
 } from "../prerequisites/evaluator";
@@ -27,6 +30,7 @@ export interface OpcoesOtimizacao {
   maxCreditosPorSemestre?: number;
   maxDisciplinasPorSemestre?: number | null;
   codigosReprovadosSimulados?: string[];
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>;
 }
 
 export interface DisciplinaNaoAlocada {
@@ -134,6 +138,7 @@ export function calcularTrajetoriaOtima(
     codigosCumpridos,
     cargaHorariaAcumulada,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais: opcoes.equivalenciasGlobais,
   };
 
   // Seleciona obrigatórias pendentes não omitidas
@@ -272,6 +277,7 @@ export function calcularTrajetoriaOtima(
         codigosCumpridos: cumpridosSim,
         cargaHorariaAcumulada: chSim,
         disciplinasMatriz: matriz.disciplinas,
+        equivalenciasGlobais: opcoes.equivalenciasGlobais,
       };
 
       const podeAdicionarGrupo = (grupo: DisciplinaMatriz[], forcarTrava = false) => {
@@ -302,6 +308,89 @@ export function calcularTrajetoriaOtima(
       ): DisciplinaMatriz[] | null => {
         const grupo = new Map<string, DisciplinaMatriz>();
         const fila = [raiz];
+
+        const resolverExpressaoCorrequisito = (
+          expr: ExpressaoLogica,
+          visitadosEq: Set<string>
+        ): DisciplinaMatriz[] | null => {
+          const codigosComGrupo = new Set<string>(cumpridosSim);
+          for (const codEsc of escolhidas.keys()) {
+            codigosComGrupo.add(codEsc);
+          }
+          for (const codGrp of grupo.keys()) {
+            codigosComGrupo.add(codGrp);
+          }
+          const ctxComGrupo: ContextoAvaliacao = {
+            codigosCumpridos: codigosComGrupo,
+            cargaHorariaAcumulada: chSim,
+            disciplinasMatriz: matriz.disciplinas,
+            equivalenciasGlobais: opcoes.equivalenciasGlobais,
+          };
+
+          if (avaliarExpressao(expr, ctxComGrupo)) {
+            return [];
+          }
+
+          if (expr.tipo === "DISCIPLINA") {
+            const coUpper = expr.codigo.toUpperCase();
+            const travaCo = indiceTravaPorCodigo.get(coUpper);
+            const coDisc = restantes.get(coUpper);
+            if (
+              coDisc &&
+              !(travaCo !== undefined && travaCo > semIdx) &&
+              preRequisitosSatisfeitos(coDisc, contextoAtual) &&
+              (ignorarSazonalidade || ofertaCompativelComSemestre(coUpper, rotuloSemestre))
+            ) {
+              return [coDisc];
+            }
+
+            // Fallback por equivalências (ex.: IFD0175 satisfeito por IFD0013)
+            const eq =
+              matriz.disciplinas[coUpper]?.equivalencias ??
+              opcoes.equivalenciasGlobais?.[coUpper];
+            if (eq && !visitadosEq.has(coUpper)) {
+              const proxVisitados = new Set(visitadosEq);
+              proxVisitados.add(coUpper);
+              return resolverExpressaoCorrequisito(eq, proxVisitados);
+            }
+            return null;
+          }
+
+          if (expr.tipo === "E") {
+            const acumulado = new Map<string, DisciplinaMatriz>();
+            for (const filho of expr.filhos) {
+              const res = resolverExpressaoCorrequisito(filho, visitadosEq);
+              if (!res) {
+                return null;
+              }
+              for (const d of res) {
+                acumulado.set(d.codigo.toUpperCase(), d);
+              }
+            }
+            return Array.from(acumulado.values());
+          }
+
+          if (expr.tipo === "OU") {
+            let melhorRamo: DisciplinaMatriz[] | null = null;
+            let melhorCreditos = Infinity;
+            for (const filho of expr.filhos) {
+              const res = resolverExpressaoCorrequisito(filho, visitadosEq);
+              if (!res) continue;
+              if (res.length === 0) {
+                return [];
+              }
+              const cred = res.reduce((acc, d) => acc + d.creditos, 0);
+              if (cred < melhorCreditos) {
+                melhorRamo = res;
+                melhorCreditos = cred;
+              }
+            }
+            return melhorRamo;
+          }
+
+          return null;
+        };
+
         while (fila.length > 0) {
           const atual = fila.shift()!;
           const cod = atual.codigo.toUpperCase();
@@ -315,23 +404,17 @@ export function calcularTrajetoriaOtima(
           }
           grupo.set(cod, atual);
 
-          for (const co of atual.coRequisitos) {
-            const coUpper = co.toUpperCase();
-            if (cumpridosSim.has(coUpper) || escolhidas.has(coUpper)) continue;
-            const travaCo = indiceTravaPorCodigo.get(coUpper);
-            if (travaCo !== undefined && travaCo > semIdx) {
+          const coExpr = obterExpressaoCoRequisitos(atual);
+          if (coExpr) {
+            const coNecessarias = resolverExpressaoCorrequisito(coExpr, new Set([cod]));
+            if (!coNecessarias) {
               return null;
             }
-            const coDisc = restantes.get(coUpper);
-            if (!coDisc) {
-              // Correquisito já cumprido por equivalência?
-              const matrizDisc = matriz.disciplinas[coUpper];
-              if (matrizDisc && disciplinaCumprida(matrizDisc, contextoAtual)) {
-                continue;
+            for (const coDisc of coNecessarias) {
+              if (!grupo.has(coDisc.codigo.toUpperCase())) {
+                fila.push(coDisc);
               }
-              return null;
             }
-            fila.push(coDisc);
           }
         }
         return Array.from(grupo.values());

@@ -48,6 +48,7 @@ import type {
   CatalogoCursos,
   CatalogoOptativas,
   DisciplinaMatriz,
+  ExpressaoLogica,
   MatrizCurricular,
   MencaoUnB,
   OptativaGlobal,
@@ -61,6 +62,7 @@ interface InteractiveFlowchartProps {
   resumo: ResumoProgresso;
   catalogoCursos: CatalogoCursos | null;
   statusPorCodigo: Map<string, StatusDisciplinaFluxo>;
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>;
   onOpenPdfImporter: () => void;
 }
 
@@ -102,6 +104,7 @@ export function InteractiveFlowchart({
   resumo,
   catalogoCursos,
   statusPorCodigo,
+  equivalenciasGlobais,
   onOpenPdfImporter,
 }: InteractiveFlowchartProps) {
   const semestres = usePlanStore((s) => s.semestres);
@@ -174,8 +177,8 @@ export function InteractiveFlowchart({
   }, [grafo, codigoAtivo]);
 
   const alertasPreReq = useMemo(
-    () => validarPreRequisitosPorSemestre(matriz, semestres),
-    [matriz, semestres]
+    () => validarPreRequisitosPorSemestre(matriz, semestres, equivalenciasGlobais),
+    [matriz, semestres, equivalenciasGlobais]
   );
 
   const horasExtras = useMemo(
@@ -189,9 +192,10 @@ export function InteractiveFlowchart({
         matriz,
         semestres,
         atividadesExtras,
-        configuracao
+        configuracao,
+        equivalenciasGlobais
       ),
-    [matriz, semestres, atividadesExtras, configuracao]
+    [matriz, semestres, atividadesExtras, configuracao, equivalenciasGlobais]
   );
 
   const semestreParaAlocar = useMemo(() => {
@@ -218,9 +222,18 @@ export function InteractiveFlowchart({
       semestres,
       semestreParaAlocar,
       configuracao,
-      horasExtras
+      horasExtras,
+      equivalenciasGlobais
     );
-  }, [matriz, semestres, semestreParaAlocar, configuracao, horasExtras, statusPorCodigo]);
+  }, [
+    matriz,
+    semestres,
+    semestreParaAlocar,
+    configuracao,
+    horasExtras,
+    equivalenciasGlobais,
+    statusPorCodigo,
+  ]);
 
   const obrigPendentesPorAba = useMemo(() => {
     const listas: Record<"DISPONIVEL" | "BLOQUEADA" | "OMITIDA", DisciplinaMatriz[]> = {
@@ -306,9 +319,18 @@ export function InteractiveFlowchart({
       semestres,
       modalSemestreId,
       configuracao,
-      horasExtras
+      horasExtras,
+      equivalenciasGlobais
     );
-  }, [matriz, semestres, modalSemestreId, configuracao, horasExtras, statusPorCodigoAlvo]);
+  }, [
+    matriz,
+    semestres,
+    modalSemestreId,
+    configuracao,
+    horasExtras,
+    equivalenciasGlobais,
+    statusPorCodigoAlvo,
+  ]);
 
   // Recalcula as coordenadas SVG das conexões de pré/correquisitos entre os cards visíveis
   useLayoutEffect(() => {

@@ -244,4 +244,50 @@ describe("Motor de Trajetória Ótima", () => {
     // Álgebra 3 (só 2º sem) espera 2027.2
     expect(semPorCodigo.get("MAT0107")).toBe("2027.2");
   });
+
+  it("resolve correquisitos com OU e correquisitos por equivalência global no otimizador", () => {
+    const base = makeMatrizOtimizador();
+    const matriz: MatrizCurricular = {
+      ...base,
+      disciplinas: {
+        IFD0179: makeDisc({ codigo: "IFD0179", nome: "FISICA 3", semestreSugerido: 3 }),
+        // IFD0055 deliberadamente ausente da matriz: Física 3 Exp deve casar com IFD0179
+        IFD0181: makeDisc({
+          codigo: "IFD0181",
+          nome: "FISICA 3 EXP",
+          creditos: 2,
+          semestreSugerido: 3,
+          coRequisitos: ["IFD0179", "IFD0055"],
+          coRequisitosExpr: {
+            tipo: "OU",
+            filhos: [
+              { tipo: "DISCIPLINA", codigo: "IFD0179" },
+              { tipo: "DISCIPLINA", codigo: "IFD0055" },
+            ],
+          },
+        }),
+        IFD0013: makeDisc({ codigo: "IFD0013", nome: "ONDAS E TERMO", semestreSugerido: 2 }),
+        // IFD0175 ausente da matriz, mas equivalente a IFD0013 via equivalenciasGlobais
+        IFD0177: makeDisc({
+          codigo: "IFD0177",
+          nome: "FISICA 2 EXP",
+          creditos: 2,
+          semestreSugerido: 2,
+          coRequisitos: ["IFD0175"],
+          coRequisitosExpr: { tipo: "DISCIPLINA", codigo: "IFD0175" },
+        }),
+      },
+    };
+
+    const res = calcularTrajetoriaOtima(matriz, [], [], DEFAULT_CONFIGURACAO, {
+      equivalenciasGlobais: {
+        IFD0175: { tipo: "DISCIPLINA", codigo: "IFD0013" },
+      },
+    });
+
+    expect(res.naoAlocadas).toHaveLength(0);
+    const alocadas = res.semestresFuturos.flatMap((s) => s.disciplinas.map((d) => d.codigo));
+    expect(alocadas).toContain("IFD0181");
+    expect(alocadas).toContain("IFD0177");
+  });
 });

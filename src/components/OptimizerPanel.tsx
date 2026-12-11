@@ -11,14 +11,19 @@ import {
 import { calcularTrajetoriaOtima } from "../core/optimizer/trajectoryOptimizer";
 import { formatarRegraOfertaSazonal } from "../core/curriculum/seasonalOfferings";
 import { usePlanStore } from "../store/usePlanStore";
-import type { MatrizCurricular } from "../types/curriculum";
+import type { ExpressaoLogica, MatrizCurricular } from "../types/curriculum";
 
 interface OptimizerPanelProps {
   matriz: MatrizCurricular;
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>;
   onApplied?: () => void;
 }
 
-export function OptimizerPanel({ matriz, onApplied }: OptimizerPanelProps) {
+export function OptimizerPanel({
+  matriz,
+  equivalenciasGlobais,
+  onApplied,
+}: OptimizerPanelProps) {
   const semestres = usePlanStore((s) => s.semestres);
   const atividadesExtras = usePlanStore((s) => s.atividadesExtras);
   const configuracao = usePlanStore((s) => s.configuracao);
@@ -41,8 +46,9 @@ export function OptimizerPanel({ matriz, onApplied }: OptimizerPanelProps) {
     () =>
       calcularTrajetoriaOtima(matriz, semestres, atividadesExtras, configuracao, {
         maxDisciplinasPorSemestre: maxDisciplinas ? Number(maxDisciplinas) : null,
+        equivalenciasGlobais,
       }),
-    [matriz, semestres, atividadesExtras, configuracao, maxDisciplinas]
+    [matriz, semestres, atividadesExtras, configuracao, maxDisciplinas, equivalenciasGlobais]
   );
 
   const resultadoSimulado = useMemo(
@@ -50,8 +56,17 @@ export function OptimizerPanel({ matriz, onApplied }: OptimizerPanelProps) {
       calcularTrajetoriaOtima(matriz, semestres, atividadesExtras, configuracao, {
         maxDisciplinasPorSemestre: maxDisciplinas ? Number(maxDisciplinas) : null,
         codigosReprovadosSimulados: reprovacoesSimuladas,
+        equivalenciasGlobais,
       }),
-    [matriz, semestres, atividadesExtras, configuracao, maxDisciplinas, reprovacoesSimuladas]
+    [
+      matriz,
+      semestres,
+      atividadesExtras,
+      configuracao,
+      maxDisciplinas,
+      reprovacoesSimuladas,
+      equivalenciasGlobais,
+    ]
   );
 
   const toggleSimulacao = (codigo: string) => {

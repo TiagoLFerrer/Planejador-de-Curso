@@ -1,6 +1,7 @@
 import type {
   AtividadeExtracurricular,
   ConfiguracaoOtimizacao,
+  ExpressaoLogica,
   MatrizCurricular,
   SemestreUsuario,
 } from "../../types/curriculum";
@@ -54,7 +55,8 @@ export function calcularResumoProgresso(
   matriz: MatrizCurricular,
   semestres: SemestreUsuario[],
   atividadesExtras: AtividadeExtracurricular[],
-  configuracao: ConfiguracaoOtimizacao
+  configuracao: ConfiguracaoOtimizacao,
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>
 ): ResumoProgresso {
   const codigosAprovados = new Set<string>();
   const codigosEmCurso = new Set<string>();
@@ -93,14 +95,17 @@ export function calcularResumoProgresso(
   const ctxAprov: ContextoAvaliacao = {
     codigosCumpridos: codigosAprovados,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
   const ctxEmCurso: ContextoAvaliacao = {
     codigosCumpridos: codigosEmCurso,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
   const ctxPlan: ContextoAvaliacao = {
     codigosCumpridos: codigosPlanejados,
     disciplinasMatriz: matriz.disciplinas,
+    equivalenciasGlobais,
   };
 
   let regTotal = 0;
@@ -223,7 +228,8 @@ export function calcularIntegralizacaoPorSemestreConcluido(
   matriz: MatrizCurricular,
   semestres: SemestreUsuario[],
   atividadesExtras: AtividadeExtracurricular[],
-  configuracao: ConfiguracaoOtimizacao
+  configuracao: ConfiguracaoOtimizacao,
+  equivalenciasGlobais?: Record<string, ExpressaoLogica>
 ): Map<string, IntegralizacaoSemestre> {
   const mapa = new Map<string, IntegralizacaoSemestre>();
   const ordenados = [...semestres].sort((a, b) => a.ordem - b.ordem);
@@ -242,7 +248,8 @@ export function calcularIntegralizacaoPorSemestreConcluido(
       matriz,
       semestresConcluidosAteAqui,
       extrasAteAqui,
-      configuracao
+      configuracao,
+      equivalenciasGlobais
     );
 
     const chAcum = resumo.integralizacao.cargaHorariaAprovada;
