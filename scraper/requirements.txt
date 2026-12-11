@@ -1,0 +1,2 @@
+# O scraper foi implementado apenas com a biblioteca padrão do Python 3 (>= 3.10).
+# Nenhuma dependência externa é obrigatória para executar scraper/scrape_unb.py.

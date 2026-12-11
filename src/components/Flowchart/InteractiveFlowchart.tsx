@@ -1,0 +1,964 @@
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Eye,
+  EyeOff,
+  FileUp,
+  GitBranch,
+  Lock,
+  Plus,
+  Sparkles,
+  Trash2,
+  Unlock,
+} from "lucide-react";
+import {
+  construirGrafoDependencias,
+  estaOmitida,
+  MENCOES_APROVADAS,
+  MENCOES_SEM_CREDITO,
+  obterCadeiaDependencias,
+  validarPreRequisitosPorSemestre,
+  type StatusDisciplinaFluxo,
+} from "../../core/curriculum/graph";
+import { formatarExpressao } from "../../core/prerequisites/evaluator";
+import { gerarCalendarioIcs } from "../../core/schedule/icsExporter";
+import { usePlanStore } from "../../store/usePlanStore";
+import type {
+  DisciplinaMatriz,
+  MatrizCurricular,
+  MencaoUnB,
+  SemestreUsuario,
+} from "../../types/curriculum";
+import { AddCourseModal } from "./AddCourseModal";
+
+interface InteractiveFlowchartProps {
+  matriz: MatrizCurricular;
+  statusPorCodigo: Map<string, StatusDisciplinaFluxo>;
+  onOpenPdfImporter: () => void;
+}
+
+interface SetaSvg {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  tipo: "PRE" | "CO";
+  destaque: "ANCESTRAL" | "DESCENDENTE" | "CORREQ" | "NORMAL";
+}
+
+const MENCOES_CURTAS: MencaoUnB[] = [
+  "PLANEJADA",
+  "MATR",
+  "SS",
+  "MS",
+  "MM",
+  "MI",
+  "II",
+  "SR",
+  "TR",
+  "CC",
+  "DISP",
+  "APR",
+  "CUMP",
+];
+
+function estiloCardPorMencao(mencao: MencaoUnB): string {
+  if (MENCOES_APROVADAS.has(mencao)) {
+    return "border-emerald-500/50 bg-emerald-950/35";
+  }
+  if (mencao === "MATR") {
+    return "border-sky-500/60 bg-sky-950/40";
+  }
+  if (MENCOES_SEM_CREDITO.has(mencao)) {
+    return "border-dashed border-rose-500/50 bg-rose-950/25 opacity-80";
+  }
+  return "border-indigo-500/45 bg-indigo-950/30";
+}
+
+export function InteractiveFlowchart({
+  matriz,
+  statusPorCodigo,
+  onOpenPdfImporter,
+}: InteractiveFlowchartProps) {
+  const semestres = usePlanStore((s) => s.semestres);
+  const atividadesExtras = usePlanStore((s) => s.atividadesExtras);
+  const configuracao = usePlanStore((s) => s.configuracao);
+
+  const adicionarSemestre = usePlanStore((s) => s.adicionarSemestre);
+  const atualizarSemestre = usePlanStore((s) => s.atualizarSemestre);
+  const removerSemestre = usePlanStore((s) => s.removerSemestre);
+  const reordenarSemestres = usePlanStore((s) => s.reordenarSemestres);
+  const adicionarDisciplinaNoSemestre = usePlanStore(
+    (s) => s.adicionarDisciplinaNoSemestre
+  );
+  const atualizarDisciplinaNoSemestre = usePlanStore(
+    (s) => s.atualizarDisciplinaNoSemestre
+  );
+  const moverDisciplinaEntreSemestres = usePlanStore(
+    (s) => s.moverDisciplinaEntreSemestres
+  );
+  const removerDisciplinaDoSemestre = usePlanStore((s) => s.removerDisciplinaDoSemestre);
+  const preencherComFluxoOficial = usePlanStore((s) => s.preencherComFluxoOficial);
+  const alternarOmissaoManual = usePlanStore((s) => s.alternarOmissaoManual);
+
+  const [codigoFocado, setCodigoFocado] = useState<string | null>(null);
+  const [codigoFixado, setCodigoFixado] = useState<string | null>(null);
+  const [modoSetas, setModoSetas] = useState<"FOCADA" | "TODAS" | "OCULTAR">("FOCADA");
+  const [modalSemestreId, setModalSemestreId] = useState<string | null>(null);
+  const [abaPendentes, setAbaPendentes] = useState<"DISPONIVEL" | "BLOQUEADA" | "OMITIDA">(
+    "DISPONIVEL"
+  );
+  const [semestreAlvoAlocacao, setSemestreAlvoAlocacao] = useState<string>("");
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [setas, setSetas] = useState<SetaSvg[]>([]);
+
+  const codigoAtivo = codigoFixado ?? codigoFocado;
+
+  const grafo = useMemo(() => construirGrafoDependencias(matriz), [matriz]);
+
+  const cadeiaAtiva = useMemo(() => {
+    if (!codigoAtivo) {
+      return null;
+    }
+    return obterCadeiaDependencias(grafo, codigoAtivo);
+  }, [grafo, codigoAtivo]);
+
+  const alertasPreReq = useMemo(
+    () => validarPreRequisitosPorSemestre(matriz, semestres),
+    [matriz, semestres]
+  );
+
+  const semestreParaAlocar = useMemo(() => {
+    if (semestreAlvoAlocacao && semestres.some((s) => s.id === semestreAlvoAlocacao)) {
+      return semestreAlvoAlocacao;
+    }
+    const planejado = semestres.find((s) => s.status === "PLANEJADO");
+    return planejado?.id ?? semestres[semestres.length - 1]?.id ?? "";
+  }, [semestres, semestreAlvoAlocacao]);
+
+  const obrigPendentesPorAba = useMemo(() => {
+    const listas: Record<"DISPONIVEL" | "BLOQUEADA" | "OMITIDA", DisciplinaMatriz[]> = {
+      DISPONIVEL: [],
+      BLOQUEADA: [],
+      OMITIDA: [],
+    };
+    for (const disc of Object.values(matriz.disciplinas)) {
+      if (disc.natureza !== "OBRIGATORIA") {
+        continue;
+      }
+      const st = statusPorCodigo.get(disc.codigo.toUpperCase());
+      if (st === "DISPONIVEL" || st === "BLOQUEADA" || st === "OMITIDA") {
+        listas[st].push(disc);
+      }
+    }
+    for (const key of ["DISPONIVEL", "BLOQUEADA", "OMITIDA"] as const) {
+      listas[key].sort((a, b) => {
+        const sA = a.semestreSugerido ?? 99;
+        const sB = b.semestreSugerido ?? 99;
+        return sA !== sB ? sA - sB : a.codigo.localeCompare(b.codigo);
+      });
+    }
+    return listas;
+  }, [matriz, statusPorCodigo]);
+
+  // Recalcula as coordenadas SVG das conexões de pré/correquisitos entre os cards visíveis
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || modoSetas === "OCULTAR") {
+      setSetas([]);
+      return;
+    }
+
+    const recalcular = () => {
+      if (modoSetas === "FOCADA" && !codigoAtivo) {
+        setSetas([]);
+        return;
+      }
+
+      const containerRect = container.getBoundingClientRect();
+      const scrollLeft = container.scrollLeft;
+      const scrollTop = container.scrollTop;
+
+      const elemPorCodigo = new Map<string, HTMLElement[]>();
+      const nodes = container.querySelectorAll<HTMLElement>("[data-flow-code]");
+      nodes.forEach((el) => {
+        const cod = el.dataset.flowCode?.toUpperCase();
+        if (!cod) return;
+        const arr = elemPorCodigo.get(cod) ?? [];
+        arr.push(el);
+        elemPorCodigo.set(cod, arr);
+      });
+
+      const novasSetas: SetaSvg[] = [];
+      const adicionarSeta = (
+        origemCod: string,
+        destinoCod: string,
+        tipo: "PRE" | "CO"
+      ) => {
+        const origens = elemPorCodigo.get(origemCod);
+        const destinos = elemPorCodigo.get(destinoCod);
+        if (!origens?.length || !destinos?.length) return;
+
+        const elOrigem = origens[origens.length - 1];
+        const elDestino = destinos[destinos.length - 1];
+        const r1 = elOrigem.getBoundingClientRect();
+        const r2 = elDestino.getBoundingClientRect();
+
+        const x1 = r1.right - containerRect.left + scrollLeft;
+        const y1 = r1.top - containerRect.top + scrollTop + r1.height / 2;
+        const x2 = r2.left - containerRect.left + scrollLeft;
+        const y2 = r2.top - containerRect.top + scrollTop + r2.height / 2;
+
+        let destaque: SetaSvg["destaque"] = "NORMAL";
+        if (codigoAtivo) {
+          const ativoUpper = codigoAtivo.toUpperCase();
+          if (destinoCod === ativoUpper || cadeiaAtiva?.ancestrais.has(destinoCod)) {
+            destaque = tipo === "CO" ? "CORREQ" : "ANCESTRAL";
+          } else if (
+            origemCod === ativoUpper ||
+            cadeiaAtiva?.descendentes.has(origemCod)
+          ) {
+            destaque = "DESCENDENTE";
+          }
+        }
+
+        novasSetas.push({
+          id: `${tipo}-${origemCod}-${destinoCod}`,
+          x1,
+          y1,
+          x2,
+          y2,
+          tipo,
+          destaque,
+        });
+      };
+
+      for (const [destinoCod, pres] of grafo.preRequisitosPorCodigo.entries()) {
+        for (const origemCod of pres) {
+          if (modoSetas === "FOCADA" && codigoAtivo) {
+            const ativoUpper = codigoAtivo.toUpperCase();
+            const ehAncestral =
+              destinoCod === ativoUpper ||
+              (cadeiaAtiva?.ancestrais.has(destinoCod) &&
+                cadeiaAtiva?.ancestrais.has(origemCod));
+            const ehDescendente =
+              origemCod === ativoUpper ||
+              (cadeiaAtiva?.descendentes.has(origemCod) &&
+                cadeiaAtiva?.descendentes.has(destinoCod));
+            if (!ehAncestral && !ehDescendente) continue;
+          }
+          adicionarSeta(origemCod, destinoCod, "PRE");
+        }
+      }
+
+      for (const [destinoCod, cos] of grafo.coRequisitosPorCodigo.entries()) {
+        for (const origemCod of cos) {
+          if (modoSetas === "FOCADA" && codigoAtivo) {
+            const ativoUpper = codigoAtivo.toUpperCase();
+            if (destinoCod !== ativoUpper && origemCod !== ativoUpper) continue;
+          }
+          adicionarSeta(origemCod, destinoCod, "CO");
+        }
+      }
+
+      setSetas(novasSetas);
+    };
+
+    recalcular();
+    const observer = new ResizeObserver(recalcular);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [semestres, matriz, codigoAtivo, cadeiaAtiva, grafo, modoSetas]);
+
+  const modalSemestre = useMemo(
+    () => semestres.find((s) => s.id === modalSemestreId) ?? null,
+    [semestres, modalSemestreId]
+  );
+
+  const handlePreencherFluxo = () => {
+    if (
+      semestres.length > 0 &&
+      !window.confirm(
+        "Isso substituirá os semestres atuais pelo fluxo oficial sugerido da matriz. Deseja continuar?"
+      )
+    ) {
+      return;
+    }
+    preencherComFluxoOficial(matriz);
+  };
+
+  const handleAlocarPendente = (disc: DisciplinaMatriz) => {
+    let destino = semestreParaAlocar;
+    if (!destino) {
+      destino = adicionarSemestre({ status: "PLANEJADO" });
+    }
+    adicionarDisciplinaNoSemestre(destino, {
+      codigo: disc.codigo,
+      creditos: disc.creditos,
+      mencao: "PLANEJADA",
+      categoriaAlvo: disc.isExtensao ? "EXTENSAO" : "OBRIGATORIA",
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <GitBranch className="h-5 w-5 text-sky-400" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-100">
+                Fluxograma Interativo (Do 1º Semestre ao Planejado)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Passe o mouse ou clique em qualquer matéria para destacar pré-requisitos e
+                disciplinas destravadas.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={modoSetas}
+              onChange={(e) =>
+                setModoSetas(e.target.value as "FOCADA" | "TODAS" | "OCULTAR")
+              }
+              aria-label="Modo de exibição das setas"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+            >
+              <option value="FOCADA">Setas: Apenas matéria focada</option>
+              <option value="TODAS">Setas: Todas as conexões</option>
+              <option value="OCULTAR">Setas: Ocultar</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={handlePreencherFluxo}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Preencher com Fluxo Oficial
+            </button>
+
+            <button
+              type="button"
+              onClick={() => adicionarSemestre()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Adicionar Semestre
+            </button>
+          </div>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Aprovada
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Em Curso (MATR)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> Reprovada / Trancada
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" /> Planejada
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" /> Pré-requisito em foco
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" /> Destrava em foco
+          </span>
+          {codigoFixado && (
+            <button
+              type="button"
+              onClick={() => setCodigoFixado(null)}
+              className="ml-auto rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-slate-700"
+            >
+              Limpar seleção ({codigoFixado})
+            </button>
+          )}
+        </div>
+
+        {semestres.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-8 text-center">
+            <p className="text-sm font-medium text-slate-200">
+              Você ainda não adicionou nenhum semestre ao seu fluxograma.
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              Adicione seu 1º semestre manualmente ou clique em &quot;Preencher com Fluxo
+              Oficial&quot; para iniciar a partir das obrigatórias de {matriz.nomeCurso}.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => adicionarSemestre({ status: "CONCLUIDO" })}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Começar do 1º Semestre
+              </button>
+              <button
+                type="button"
+                onClick={onOpenPdfImporter}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                Importar Histórico PDF
+              </button>
+              <button
+                type="button"
+                onClick={handlePreencherFluxo}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Gerar Fluxo Base da Matriz
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div ref={containerRef} className="relative overflow-x-auto pb-3">
+            {setas.length > 0 && (
+              <svg
+                className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+                style={{ overflow: "visible" }}
+              >
+                <defs>
+                  <marker
+                    id="arrow-pre"
+                    markerWidth="7"
+                    markerHeight="7"
+                    refX="6"
+                    refY="3.5"
+                    orient="auto"
+                  >
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#f59e0b" />
+                  </marker>
+                  <marker
+                    id="arrow-desc"
+                    markerWidth="7"
+                    markerHeight="7"
+                    refX="6"
+                    refY="3.5"
+                    orient="auto"
+                  >
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#22d3ee" />
+                  </marker>
+                  <marker
+                    id="arrow-muted"
+                    markerWidth="6"
+                    markerHeight="6"
+                    refX="5"
+                    refY="3"
+                    orient="auto"
+                  >
+                    <polygon points="0 0, 6 3, 0 6" fill="#475569" />
+                  </marker>
+                </defs>
+                {setas.map((seta) => {
+                  const dx = Math.max(28, Math.abs(seta.x2 - seta.x1) * 0.45);
+                  const d = `M ${seta.x1} ${seta.y1} C ${seta.x1 + dx} ${seta.y1}, ${seta.x2 - dx} ${seta.y2}, ${seta.x2} ${seta.y2}`;
+                  const stroke =
+                    seta.destaque === "ANCESTRAL"
+                      ? "#f59e0b"
+                      : seta.destaque === "DESCENDENTE"
+                        ? "#22d3ee"
+                        : seta.destaque === "CORREQ"
+                          ? "#e879f9"
+                          : "#475569";
+                  const marker =
+                    seta.destaque === "ANCESTRAL"
+                      ? "url(#arrow-pre)"
+                      : seta.destaque === "DESCENDENTE"
+                        ? "url(#arrow-desc)"
+                        : "url(#arrow-muted)";
+                  return (
+                    <path
+                      key={seta.id}
+                      d={d}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth={seta.destaque === "NORMAL" ? 1.2 : 2.2}
+                      strokeDasharray={seta.tipo === "CO" ? "4 3" : undefined}
+                      strokeOpacity={seta.destaque === "NORMAL" ? 0.35 : 0.9}
+                      markerEnd={marker}
+                    />
+                  );
+                })}
+              </svg>
+            )}
+
+            <div className="relative z-20 flex gap-4">
+              {semestres.map((sem, index) => {
+                const creditosSemestre = sem.disciplinas.reduce(
+                  (acc, item) => acc + item.creditos,
+                  0
+                );
+                const disciplinasComHorario = sem.disciplinas.filter((d) =>
+                  Boolean(d.horarioSigaa?.trim())
+                );
+                const extrasDoSemestre = atividadesExtras.filter(
+                  (e) => e.semestreId === sem.id
+                );
+
+                const exportarSemestreIcs = () => {
+                  const ics = gerarCalendarioIcs(
+                    disciplinasComHorario.map((d) => ({
+                      codigo: d.codigo,
+                      nome:
+                        matriz.disciplinas[d.codigo.toUpperCase()]?.nome ??
+                        d.nomeManual,
+                      turma: d.turma,
+                      horarioSigaa: d.horarioSigaa ?? "",
+                    })),
+                    { nomeCalendario: `Grade UnB ${sem.id}` }
+                  );
+                  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = `grade-unb-${sem.id}.ics`;
+                  document.body.appendChild(link);
+                  link.click();
+                  link.remove();
+                  URL.revokeObjectURL(url);
+                };
+
+                return (
+                  <div
+                    key={sem.id}
+                    className="flex w-72 shrink-0 flex-col rounded-xl border border-slate-800 bg-slate-950/90 p-3"
+                  >
+                    <div className="mb-3 space-y-2 border-b border-slate-800 pb-2.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-medium text-slate-400">
+                          {sem.ordem}º Período
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {disciplinasComHorario.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={exportarSemestreIcs}
+                              title="Exportar horários deste semestre (.ics)"
+                              className="rounded p-1 text-sky-400 hover:bg-sky-500/15"
+                            >
+                              <Calendar className="h-3 w-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={() => reordenarSemestres(index, index - 1)}
+                            title="Mover semestre para a esquerda"
+                            className="rounded p-1 text-slate-400 hover:bg-slate-800 disabled:opacity-30"
+                          >
+                            <ArrowLeft className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === semestres.length - 1}
+                            onClick={() => reordenarSemestres(index, index + 1)}
+                            title="Mover semestre para a direita"
+                            className="rounded p-1 text-slate-400 hover:bg-slate-800 disabled:opacity-30"
+                          >
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removerSemestre(sem.id)}
+                            title="Remover semestre"
+                            className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={sem.id}
+                          onChange={(e) =>
+                            atualizarSemestre(sem.id, { id: e.target.value })
+                          }
+                          aria-label={`Nome do semestre ${sem.ordem}`}
+                          className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-sky-300 focus:border-sky-500 focus:outline-none"
+                        />
+
+                        <select
+                          value={sem.status}
+                          onChange={(e) =>
+                            atualizarSemestre(sem.id, {
+                              status: e.target.value as SemestreUsuario["status"],
+                            })
+                          }
+                          aria-label={`Status do semestre ${sem.id}`}
+                          className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                        >
+                          <option value="CONCLUIDO">Concluído</option>
+                          <option value="EM_CURSO">Em Curso</option>
+                          <option value="PLANEJADO">Planejado</option>
+                        </select>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>{sem.disciplinas.length} disciplina(s)</span>
+                        <span className="font-semibold text-slate-200">
+                          {creditosSemestre} créditos
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 space-y-2.5">
+                      {sem.disciplinas.map((item) => {
+                        const codUpper = item.codigo.toUpperCase();
+                        const discMatriz = matriz.disciplinas[codUpper];
+                        const omitida = discMatriz ? estaOmitida(discMatriz, configuracao) : false;
+                        const alertas = alertasPreReq.get(item.id);
+
+                        const ehFocada = codigoAtivo === codUpper;
+                        const ehAncestral = cadeiaAtiva?.ancestrais.has(codUpper) ?? false;
+                        const ehDescendente = cadeiaAtiva?.descendentes.has(codUpper) ?? false;
+                        const ehCorreq = cadeiaAtiva?.correquisitos.has(codUpper) ?? false;
+
+                        let destaqueClasse = "";
+                        if (codigoAtivo) {
+                          if (ehFocada) {
+                            destaqueClasse = "ring-2 ring-white";
+                          } else if (ehAncestral) {
+                            destaqueClasse = "ring-2 ring-amber-400";
+                          } else if (ehDescendente) {
+                            destaqueClasse = "ring-2 ring-cyan-400";
+                          } else if (ehCorreq) {
+                            destaqueClasse = "ring-2 ring-fuchsia-400";
+                          } else {
+                            destaqueClasse = "opacity-40";
+                          }
+                        }
+
+                        return (
+                          <article
+                            key={item.id}
+                            data-flow-code={codUpper}
+                            data-flow-item={item.id}
+                            onMouseEnter={() => setCodigoFocado(codUpper)}
+                            onMouseLeave={() => setCodigoFocado(null)}
+                            onClick={() =>
+                              setCodigoFixado((prev) =>
+                                prev === codUpper ? null : codUpper
+                              )
+                            }
+                            className={`cursor-pointer rounded-lg border p-2.5 text-xs transition-all ${estiloCardPorMencao(
+                              item.mencao
+                            )} ${destaqueClasse} ${omitida ? "opacity-55" : ""}`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono font-semibold text-slate-100">
+                                {codUpper}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <span className="rounded bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                  {item.creditos} cr
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    atualizarDisciplinaNoSemestre(sem.id, item.id, {
+                                      fixadaNoSemestre: !item.fixadaNoSemestre,
+                                    });
+                                  }}
+                                  title={
+                                    item.fixadaNoSemestre
+                                      ? "Destravar no otimizador"
+                                      : "Fixar neste semestre"
+                                  }
+                                  className={`rounded p-0.5 ${
+                                    item.fixadaNoSemestre
+                                      ? "text-amber-300"
+                                      : "text-slate-500 hover:text-slate-200"
+                                  }`}
+                                >
+                                  {item.fixadaNoSemestre ? (
+                                    <Lock className="h-3 w-3" />
+                                  ) : (
+                                    <Unlock className="h-3 w-3" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    removerDisciplinaDoSemestre(sem.id, item.id);
+                                  }}
+                                  title="Remover do semestre"
+                                  className="rounded p-0.5 text-slate-500 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <p className="mt-1 font-medium leading-snug text-slate-200">
+                              {discMatriz?.nome ?? item.nomeManual ?? "Disciplina Avulsa"}
+                            </p>
+
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {discMatriz?.isExtensao && (
+                                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                  Extensão
+                                </span>
+                              )}
+                              {discMatriz?.isEstagio && (
+                                <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] text-purple-300">
+                                  Estágio
+                                </span>
+                              )}
+                              {omitida && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                  Omitida
+                                </span>
+                              )}
+                              {item.horarioSigaa && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                                  {item.horarioSigaa}
+                                </span>
+                              )}
+                            </div>
+
+                            {alertas && alertas.length > 0 && (
+                              <div
+                                className="mt-1.5 flex items-start gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-[10px] text-amber-200"
+                                title={alertas.join(" | ")}
+                              >
+                                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                                <span>{alertas[0]}</span>
+                              </div>
+                            )}
+
+                            <div
+                              className="mt-2 flex items-center gap-1.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <select
+                                value={item.mencao}
+                                onChange={(e) =>
+                                  atualizarDisciplinaNoSemestre(sem.id, item.id, {
+                                    mencao: e.target.value as MencaoUnB,
+                                  })
+                                }
+                                aria-label={`Menção de ${codUpper}`}
+                                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                              >
+                                {MENCOES_CURTAS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+
+                              {semestres.length > 1 && (
+                                <select
+                                  value={sem.id}
+                                  onChange={(e) =>
+                                    moverDisciplinaEntreSemestres(
+                                      sem.id,
+                                      e.target.value,
+                                      item.id
+                                    )
+                                  }
+                                  aria-label={`Mover ${codUpper} para outro semestre`}
+                                  className="ml-auto max-w-[105px] rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-300"
+                                >
+                                  {semestres.map((dest) => (
+                                    <option key={dest.id} value={dest.id}>
+                                      {dest.id}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+
+                      {extrasDoSemestre.map((extra) => (
+                        <div
+                          key={extra.id}
+                          className="rounded-lg border border-dashed border-sky-500/40 bg-sky-950/20 p-2 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between text-sky-300">
+                            <span className="font-semibold">
+                              {extra.tipo.replace(/_/g, " ")}
+                            </span>
+                            <span>+{extra.creditos} cr</span>
+                          </div>
+                          <p className="mt-0.5 text-slate-200">{extra.titulo}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setModalSemestreId(sem.id)}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-700 py-2 text-xs font-medium text-slate-300 hover:border-sky-500 hover:text-sky-300"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Adicionar disciplina
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {(["DISPONIVEL", "BLOQUEADA", "OMITIDA"] as const).map((aba) => (
+              <button
+                key={aba}
+                type="button"
+                onClick={() => setAbaPendentes(aba)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  abaPendentes === aba
+                    ? "bg-sky-600 text-white"
+                    : "border border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
+                }`}
+              >
+                {aba === "DISPONIVEL" &&
+                  `Disponíveis agora (${obrigPendentesPorAba.DISPONIVEL.length})`}
+                {aba === "BLOQUEADA" &&
+                  `Bloqueadas (${obrigPendentesPorAba.BLOQUEADA.length})`}
+                {aba === "OMITIDA" &&
+                  `Omitidas (${obrigPendentesPorAba.OMITIDA.length})`}
+              </button>
+            ))}
+          </div>
+
+          {semestres.length > 0 && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-400">Alocar em:</span>
+              <select
+                value={semestreParaAlocar}
+                onChange={(e) => setSemestreAlvoAlocacao(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+              >
+                {semestres.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.id} ({s.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {obrigPendentesPorAba[abaPendentes].length === 0 ? (
+          <p className="text-xs text-slate-400">
+            Nenhuma obrigatória nesta categoria.
+          </p>
+        ) : (
+          <div className="grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+            {obrigPendentesPorAba[abaPendentes].map((disc) => {
+              const omitidaManual = configuracao.codigosOmitidosManualmente
+                .map((c) => c.toUpperCase())
+                .includes(disc.codigo.toUpperCase());
+
+              return (
+                <div
+                  key={disc.codigo}
+                  onMouseEnter={() => setCodigoFocado(disc.codigo.toUpperCase())}
+                  onMouseLeave={() => setCodigoFocado(null)}
+                  className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/75 p-3 text-xs"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-slate-100">
+                        {disc.codigo}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                          {disc.creditos} cr • {disc.semestreSugerido ?? "-"}º
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => alternarOmissaoManual(disc.codigo)}
+                          title={
+                            omitidaManual
+                              ? "Reexibir disciplina manualmente"
+                              : "Omitir disciplina manualmente"
+                          }
+                          className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                        >
+                          {omitidaManual ? (
+                            <Eye className="h-3.5 w-3.5 text-amber-300" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="mt-1 font-medium text-slate-200">{disc.nome}</p>
+
+                    {(disc.isExtensao || disc.isEstagio) && (
+                      <div className="mt-1.5 flex gap-1">
+                        {disc.isExtensao && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            Extensão
+                          </span>
+                        )}
+                        {disc.isEstagio && (
+                          <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-300">
+                            Estágio
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {disc.preRequisitos && (
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        <span className="font-semibold text-slate-300">Pré:</span>{" "}
+                        {formatarExpressao(disc.preRequisitos)}
+                      </p>
+                    )}
+                  </div>
+
+                  {abaPendentes !== "OMITIDA" && (
+                    <button
+                      type="button"
+                      onClick={() => handleAlocarPendente(disc)}
+                      className="mt-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Alocar {semestreParaAlocar ? `em ${semestreParaAlocar}` : "no plano"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {modalSemestre && (
+        <AddCourseModal
+          semestre={modalSemestre}
+          matriz={matriz}
+          statusPorCodigo={statusPorCodigo}
+          onAdd={(entrada) => adicionarDisciplinaNoSemestre(modalSemestre.id, entrada)}
+          onClose={() => setModalSemestreId(null)}
+        />
+      )}
+    </div>
+  );
+}

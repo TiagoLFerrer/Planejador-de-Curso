@@ -1,0 +1,210 @@
+import type {
+  AtividadeExtracurricular,
+  ConfiguracaoOtimizacao,
+  MatrizCurricular,
+  SemestreUsuario,
+} from "../../types/curriculum";
+import { disciplinaCumprida, type ContextoAvaliacao } from "../prerequisites/evaluator";
+import { estaOmitida, MENCOES_APROVADAS } from "./graph";
+
+export interface ResumoProgresso {
+  regulares: {
+    totalDisciplinas: number;
+    aprovadas: number;
+    emCurso: number;
+    planejadas: number;
+    pendentes: number;
+    creditosTotais: number;
+    creditosAprovados: number;
+    creditosEmCurso: number;
+    creditosPlanejados: number;
+    creditosRestantes: number;
+  };
+  omitidas: {
+    totalDisciplinas: number;
+    extensaoOmitidas: number;
+    estagioOmitidos: number;
+    aprovadas: number;
+    creditosRestantes: number;
+  };
+  extras: {
+    totalCreditos: number;
+    totalHoras: number;
+    porCategoria: {
+      EXTENSAO: number;
+      OPTATIVA: number;
+      MODULO_LIVRE: number;
+      COMPLEMENTAR: number;
+    };
+  };
+  integralizacao: {
+    cargaHorariaAprovada: number;
+    cargaHorariaTotalMinima: number;
+    creditosOptativosAprovados: number;
+    creditosModuloLivreAprovados: number;
+    percentualRegulares: number;
+  };
+}
+
+/**
+ * Calcula métricas completas de integralização separando obrigatórias regulares,
+ * disciplinas omitidas (extensão/estágio) e créditos de atividades extracurriculares.
+ */
+export function calcularResumoProgresso(
+  matriz: MatrizCurricular,
+  semestres: SemestreUsuario[],
+  atividadesExtras: AtividadeExtracurricular[],
+  configuracao: ConfiguracaoOtimizacao
+): ResumoProgresso {
+  const codigosAprovados = new Set<string>();
+  const codigosEmCurso = new Set<string>();
+  const codigosPlanejados = new Set<string>();
+
+  let creditosOptativosDisciplinas = 0;
+  let creditosModuloLivreDisciplinas = 0;
+  let cargaHorariaDisciplinasAprovadas = 0;
+
+  for (const sem of semestres) {
+    for (const item of sem.disciplinas) {
+      const cod = item.codigo.toUpperCase();
+      if (MENCOES_APROVADAS.has(item.mencao)) {
+        if (!codigosAprovados.has(cod)) {
+          codigosAprovados.add(cod);
+          cargaHorariaDisciplinasAprovadas += item.creditos * 15;
+
+          const discMatriz = matriz.disciplinas[cod];
+          if (item.categoriaAlvo === "MODULO_LIVRE" || !discMatriz) {
+            creditosModuloLivreDisciplinas += item.creditos;
+          } else if (
+            item.categoriaAlvo === "OPTATIVA" ||
+            discMatriz.natureza === "OPTATIVA"
+          ) {
+            creditosOptativosDisciplinas += item.creditos;
+          }
+        }
+      } else if (item.mencao === "MATR") {
+        codigosEmCurso.add(cod);
+      } else if (item.mencao === "PLANEJADA") {
+        codigosPlanejados.add(cod);
+      }
+    }
+  }
+
+  const ctxAprov: ContextoAvaliacao = {
+    codigosCumpridos: codigosAprovados,
+    disciplinasMatriz: matriz.disciplinas,
+  };
+  const ctxEmCurso: ContextoAvaliacao = {
+    codigosCumpridos: codigosEmCurso,
+    disciplinasMatriz: matriz.disciplinas,
+  };
+  const ctxPlan: ContextoAvaliacao = {
+    codigosCumpridos: codigosPlanejados,
+    disciplinasMatriz: matriz.disciplinas,
+  };
+
+  let regTotal = 0;
+  let regAprov = 0;
+  let regEmCurso = 0;
+  let regPlan = 0;
+  let regCredTotal = 0;
+  let regCredAprov = 0;
+  let regCredEmCurso = 0;
+  let regCredPlan = 0;
+
+  let omitTotal = 0;
+  let omitExt = 0;
+  let omitEst = 0;
+  let omitAprov = 0;
+  let omitCredRestantes = 0;
+
+  for (const disc of Object.values(matriz.disciplinas)) {
+    if (disc.natureza !== "OBRIGATORIA") {
+      continue;
+    }
+
+    const aprovada = disciplinaCumprida(disc, ctxAprov);
+    const emCurso = !aprovada && disciplinaCumprida(disc, ctxEmCurso);
+    const planejada = !aprovada && !emCurso && disciplinaCumprida(disc, ctxPlan);
+
+    if (estaOmitida(disc, configuracao)) {
+      omitTotal += 1;
+      if (disc.isExtensao) omitExt += 1;
+      if (disc.isEstagio) omitEst += 1;
+      if (aprovada) {
+        omitAprov += 1;
+      } else {
+        omitCredRestantes += disc.creditos;
+      }
+      continue;
+    }
+
+    regTotal += 1;
+    regCredTotal += disc.creditos;
+    if (aprovada) {
+      regAprov += 1;
+      regCredAprov += disc.creditos;
+    } else if (emCurso) {
+      regEmCurso += 1;
+      regCredEmCurso += disc.creditos;
+    } else if (planejada) {
+      regPlan += 1;
+      regCredPlan += disc.creditos;
+    }
+  }
+
+  const porCategoria = {
+    EXTENSAO: 0,
+    OPTATIVA: 0,
+    MODULO_LIVRE: 0,
+    COMPLEMENTAR: 0,
+  };
+  let totalCreditosExtras = 0;
+  let totalHorasExtras = 0;
+
+  for (const extra of atividadesExtras) {
+    porCategoria[extra.incideEm] += extra.creditos;
+    totalCreditosExtras += extra.creditos;
+    totalHorasExtras += extra.cargaHoraria;
+  }
+
+  const regPendentes = Math.max(0, regTotal - regAprov - regEmCurso - regPlan);
+  const regCredRestantes = Math.max(0, regCredTotal - regCredAprov);
+  const percentualRegulares =
+    regCredTotal > 0 ? Math.round((regCredAprov / regCredTotal) * 100) : 0;
+
+  return {
+    regulares: {
+      totalDisciplinas: regTotal,
+      aprovadas: regAprov,
+      emCurso: regEmCurso,
+      planejadas: regPlan,
+      pendentes: regPendentes,
+      creditosTotais: regCredTotal,
+      creditosAprovados: regCredAprov,
+      creditosEmCurso: regCredEmCurso,
+      creditosPlanejados: regCredPlan,
+      creditosRestantes: regCredRestantes,
+    },
+    omitidas: {
+      totalDisciplinas: omitTotal,
+      extensaoOmitidas: omitExt,
+      estagioOmitidos: omitEst,
+      aprovadas: omitAprov,
+      creditosRestantes: omitCredRestantes,
+    },
+    extras: {
+      totalCreditos: totalCreditosExtras,
+      totalHoras: totalHorasExtras,
+      porCategoria,
+    },
+    integralizacao: {
+      cargaHorariaAprovada: cargaHorariaDisciplinasAprovadas + totalHorasExtras,
+      cargaHorariaTotalMinima: matriz.cargaHorariaTotalMinima,
+      creditosOptativosAprovados: creditosOptativosDisciplinas + porCategoria.OPTATIVA,
+      creditosModuloLivreAprovados:
+        creditosModuloLivreDisciplinas + porCategoria.MODULO_LIVRE,
+      percentualRegulares,
+    },
+  };
+}

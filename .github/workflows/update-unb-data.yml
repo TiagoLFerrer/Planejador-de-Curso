@@ -1,0 +1,60 @@
+name: Atualizar Matrizes Curriculares UnB
+
+on:
+  schedule:
+    # Executa todo dia 1 do mês às 06:00 UTC
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      cursos:
+        description: "IDs de cursos separados por espaço (deixe vazio para rodar --all)"
+        required: false
+        default: ""
+      all_courses:
+        description: "Extrair todos os cursos da UnB"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  scrape-sigaa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run scraper unit tests
+        run: python -m unittest discover -s scraper -v
+
+      - name: Scrape SIGAA-UnB curricula
+        run: |
+          if [ -n "${{ github.event.inputs.cursos }}" ]; then
+            python scraper/scrape_unb.py --cursos ${{ github.event.inputs.cursos }}
+          elif [ "${{ github.event.inputs.all_courses }}" = "false" ]; then
+            python scraper/scrape_unb.py --list-only
+          else
+            python scraper/scrape_unb.py --all
+          fi
+
+      - name: Update Sua Grade UnB fallback offer snapshot
+        continue-on-error: true
+        run: python scraper/scrape_suagrade_fallback.py --max-codes 350
+
+      - name: Commit updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/
+          if git diff --staged --quiet; then
+            echo "Nenhuma alteração nos dados do SIGAA."
+          else
+            git commit -m "chore(data): atualizar matrizes curriculares do SIGAA-UnB"
+            git push
+          fi

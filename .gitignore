@@ -1,0 +1,19 @@
+# Dependências e build do frontend
+node_modules/
+dist/
+.vite/
+
+# Python e caches do scraper
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+scraper/.cache_componentes.json
+
+# Variáveis de ambiente e arquivos locais
+.env
+.env.*
+*.local
+
+# Privacidade: nunca versionar PDFs (históricos escolares ou atestados reais)
+*.pdf

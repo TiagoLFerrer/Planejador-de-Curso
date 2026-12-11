@@ -1,0 +1,675 @@
+import { create } from "zustand";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { estaOmitida } from "../core/curriculum/graph";
+import type {
+  AtividadeExtraidaPdf,
+  DisciplinaExtraidaPdf,
+} from "../core/pdf/sigaaPdfParser";
+import type {
+  AtividadeExtracurricular,
+  ConfiguracaoOtimizacao,
+  DisciplinaNoSemestre,
+  EstadoPlanoUsuario,
+  MatrizCurricular,
+  SemestreUsuario,
+} from "../types/curriculum";
+
+export const PLAN_STORAGE_KEY = "unb-grade-planner:v1";
+
+export const DEFAULT_CONFIGURACAO: ConfiguracaoOtimizacao = {
+  omitirExtensao: false,
+  omitirEstagio: false,
+  codigosOmitidosManualmente: [],
+  considerarEmCursoComoAprovadas: true,
+  objetivo: "MINIMIZAR_SEMESTRES",
+  minCreditosPorSemestre: 12,
+  maxCreditosPorSemestre: 24,
+};
+
+function createSafeStorage(): StateStorage {
+  const memoryFallback = new Map<string, string>();
+  return {
+    getItem: (name) => {
+      if (typeof window !== "undefined" && window.localStorage) {
+        return window.localStorage.getItem(name);
+      }
+      return memoryFallback.get(name) ?? null;
+    },
+    setItem: (name, value) => {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem(name, value);
+        return;
+      }
+      memoryFallback.set(name, value);
+    },
+    removeItem: (name) => {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.removeItem(name);
+        return;
+      }
+      memoryFallback.delete(name);
+    },
+  };
+}
+
+function generateId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Sugere o próximo rótulo de semestre letivo da UnB (`YYYY.1` -> `YYYY.2` -> `(YYYY+1).1`).
+ */
+export function proximoIdSemestre(semestres: SemestreUsuario[]): string {
+  if (semestres.length === 0) {
+    return "2026.1";
+  }
+  const ultimo = semestres[semestres.length - 1].id;
+  const match = ultimo.match(/^(\d{4})\.(\d+)$/);
+  if (!match) {
+    return `Semestre ${semestres.length + 1}`;
+  }
+  const ano = Number(match[1]);
+  const periodo = Number(match[2]);
+  if (periodo === 1) {
+    return `${ano}.2`;
+  }
+  return `${ano + 1}.1`;
+}
+
+function reindexarSemestres(semestres: SemestreUsuario[]): SemestreUsuario[] {
+  return semestres.map((sem, index) => ({
+    ...sem,
+    ordem: index + 1,
+  }));
+}
+
+function chaveCronologicaSemestre(id: string): [number, number, string] {
+  const m = id.match(/^(\d{4})[./](\d+)/);
+  if (m) {
+    return [Number(m[1]), Number(m[2]), id];
+  }
+  if (id.toLowerCase().includes("aproveitamento")) {
+    return [0, 0, id];
+  }
+  return [9999, 0, id];
+}
+
+function ordenarSemestresCronologicamente(semestres: SemestreUsuario[]): SemestreUsuario[] {
+  const copia = [...semestres].sort((a, b) => {
+    const [anoA, perA, strA] = chaveCronologicaSemestre(a.id);
+    const [anoB, perB, strB] = chaveCronologicaSemestre(b.id);
+    if (anoA !== anoB) return anoA - anoB;
+    if (perA !== perB) return perA - perB;
+    return strA.localeCompare(strB);
+  });
+  return reindexarSemestres(copia);
+}
+
+function inferirStatusSemestre(disciplinas: DisciplinaNoSemestre[]): SemestreUsuario["status"] {
+  if (disciplinas.length === 0) {
+    return "PLANEJADO";
+  }
+  if (disciplinas.every((d) => d.mencao === "MATR")) {
+    return "EM_CURSO";
+  }
+  if (disciplinas.every((d) => d.mencao === "PLANEJADA")) {
+    return "PLANEJADO";
+  }
+  return "CONCLUIDO";
+}
+
+export interface PlanActions {
+  selecionarCurso: (codigoCurso: string | null) => void;
+  selecionarMatriz: (codigoMatriz: string | null) => void;
+  adicionarSemestre: (dados?: { id?: string; status?: SemestreUsuario["status"] }) => string;
+  atualizarSemestre: (
+    semestreId: string,
+    patch: Partial<Pick<SemestreUsuario, "id" | "status" | "limiteMaxCreditos">>
+  ) => void;
+  removerSemestre: (semestreId: string) => void;
+  reordenarSemestres: (fromIndex: number, toIndex: number) => void;
+  adicionarDisciplinaNoSemestre: (
+    semestreId: string,
+    entrada: Omit<DisciplinaNoSemestre, "id">
+  ) => void;
+  atualizarDisciplinaNoSemestre: (
+    semestreId: string,
+    itemId: string,
+    patch: Partial<DisciplinaNoSemestre>
+  ) => void;
+  moverDisciplinaEntreSemestres: (
+    origemSemestreId: string,
+    destinoSemestreId: string,
+    itemId: string
+  ) => void;
+  removerDisciplinaDoSemestre: (semestreId: string, itemId: string) => void;
+  preencherComFluxoOficial: (
+    matriz: MatrizCurricular,
+    anoInicial?: number,
+    periodoInicial?: 1 | 2
+  ) => void;
+  atualizarConfiguracao: (patch: Partial<ConfiguracaoOtimizacao>) => void;
+  alternarOmissaoManual: (codigo: string) => void;
+  adicionarAtividadeExtra: (entrada: Omit<AtividadeExtracurricular, "id">) => void;
+  removerAtividadeExtra: (id: string) => void;
+  aplicarImportacaoPdf: (payload: {
+    codigoCurso?: string | null;
+    codigoMatriz?: string | null;
+    disciplinas: DisciplinaExtraidaPdf[];
+    atividadesExtras: AtividadeExtraidaPdf[];
+    modo: "SUBSTITUIR" | "MESCLAR";
+  }) => void;
+  aplicarTrajetoriaOtimizada: (semestresFuturos: SemestreUsuario[]) => void;
+  aplicarGradeProximoSemestre: (
+    periodo: string,
+    disciplinas: Omit<DisciplinaNoSemestre, "id">[]
+  ) => string;
+  exportarPlanoJson: () => string;
+  importarPlanoJson: (rawJson: string) => { ok: true } | { ok: false; erro: string };
+  limparTodosOsDados: () => void;
+}
+
+export type PlanStore = EstadoPlanoUsuario & PlanActions;
+
+const INITIAL_DATA: EstadoPlanoUsuario = {
+  versaoSchema: 1,
+  codigoCurso: null,
+  codigoMatriz: null,
+  semestres: [],
+  atividadesExtras: [],
+  configuracao: { ...DEFAULT_CONFIGURACAO },
+};
+
+export const usePlanStore = create<PlanStore>()(
+  persist(
+    (set, get) => ({
+      ...INITIAL_DATA,
+
+      selecionarCurso: (codigoCurso) =>
+        set((state) => ({
+          codigoCurso,
+          codigoMatriz: state.codigoCurso === codigoCurso ? state.codigoMatriz : null,
+        })),
+
+      selecionarMatriz: (codigoMatriz) => set({ codigoMatriz }),
+
+      adicionarSemestre: (dados) => {
+        const atual = get().semestres;
+        let novoId = dados?.id?.trim() || proximoIdSemestre(atual);
+        if (atual.some((s) => s.id === novoId)) {
+          let sufixo = 2;
+          while (atual.some((s) => s.id === `${novoId} (${sufixo})`)) {
+            sufixo += 1;
+          }
+          novoId = `${novoId} (${sufixo})`;
+        }
+
+        const novo: SemestreUsuario = {
+          id: novoId,
+          ordem: atual.length + 1,
+          status: dados?.status ?? (atual.length === 0 ? "EM_CURSO" : "PLANEJADO"),
+          disciplinas: [],
+        };
+
+        set({ semestres: reindexarSemestres([...atual, novo]) });
+        return novoId;
+      },
+
+      atualizarSemestre: (semestreId, patch) =>
+        set((state) => {
+          const proximoId = patch.id?.trim();
+          if (
+            proximoId &&
+            proximoId !== semestreId &&
+            state.semestres.some((s) => s.id === proximoId)
+          ) {
+            return state;
+          }
+          return {
+            semestres: state.semestres.map((sem) =>
+              sem.id === semestreId
+                ? {
+                    ...sem,
+                    ...patch,
+                    id: proximoId || sem.id,
+                  }
+                : sem
+            ),
+            atividadesExtras:
+              proximoId && proximoId !== semestreId
+                ? state.atividadesExtras.map((extra) =>
+                    extra.semestreId === semestreId ? { ...extra, semestreId: proximoId } : extra
+                  )
+                : state.atividadesExtras,
+          };
+        }),
+
+      removerSemestre: (semestreId) =>
+        set((state) => ({
+          semestres: reindexarSemestres(state.semestres.filter((s) => s.id !== semestreId)),
+        })),
+
+      reordenarSemestres: (fromIndex, toIndex) =>
+        set((state) => {
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= state.semestres.length ||
+            toIndex >= state.semestres.length ||
+            fromIndex === toIndex
+          ) {
+            return state;
+          }
+          const copia = [...state.semestres];
+          const [movido] = copia.splice(fromIndex, 1);
+          copia.splice(toIndex, 0, movido);
+          return { semestres: reindexarSemestres(copia) };
+        }),
+
+      adicionarDisciplinaNoSemestre: (semestreId, entrada) =>
+        set((state) => ({
+          semestres: state.semestres.map((sem) =>
+            sem.id === semestreId
+              ? {
+                  ...sem,
+                  disciplinas: [
+                    ...sem.disciplinas,
+                    {
+                      ...entrada,
+                      codigo: entrada.codigo.toUpperCase().trim(),
+                      id: generateId("disc"),
+                    },
+                  ],
+                }
+              : sem
+          ),
+        })),
+
+      atualizarDisciplinaNoSemestre: (semestreId, itemId, patch) =>
+        set((state) => ({
+          semestres: state.semestres.map((sem) =>
+            sem.id === semestreId
+              ? {
+                  ...sem,
+                  disciplinas: sem.disciplinas.map((item) =>
+                    item.id === itemId
+                      ? {
+                          ...item,
+                          ...patch,
+                          codigo: patch.codigo ? patch.codigo.toUpperCase().trim() : item.codigo,
+                        }
+                      : item
+                  ),
+                }
+              : sem
+          ),
+        })),
+
+      moverDisciplinaEntreSemestres: (origemSemestreId, destinoSemestreId, itemId) =>
+        set((state) => {
+          if (origemSemestreId === destinoSemestreId) {
+            return state;
+          }
+          const origem = state.semestres.find((s) => s.id === origemSemestreId);
+          const item = origem?.disciplinas.find((d) => d.id === itemId);
+          if (!item) {
+            return state;
+          }
+          return {
+            semestres: state.semestres.map((sem) => {
+              if (sem.id === origemSemestreId) {
+                return {
+                  ...sem,
+                  disciplinas: sem.disciplinas.filter((d) => d.id !== itemId),
+                };
+              }
+              if (sem.id === destinoSemestreId) {
+                return {
+                  ...sem,
+                  disciplinas: [...sem.disciplinas, item],
+                };
+              }
+              return sem;
+            }),
+          };
+        }),
+
+      removerDisciplinaDoSemestre: (semestreId, itemId) =>
+        set((state) => ({
+          semestres: state.semestres.map((sem) =>
+            sem.id === semestreId
+              ? {
+                  ...sem,
+                  disciplinas: sem.disciplinas.filter((item) => item.id !== itemId),
+                }
+              : sem
+          ),
+        })),
+
+      preencherComFluxoOficial: (matriz, anoInicial = 2026, periodoInicial = 1) =>
+        set((state) => {
+          const porNivel = new Map<number, DisciplinaNoSemestre[]>();
+          for (const disc of Object.values(matriz.disciplinas)) {
+            if (disc.natureza !== "OBRIGATORIA") {
+              continue;
+            }
+            if (estaOmitida(disc, state.configuracao)) {
+              continue;
+            }
+            const nivel = disc.semestreSugerido ?? 1;
+            const lista = porNivel.get(nivel) ?? [];
+            lista.push({
+              id: generateId("disc"),
+              codigo: disc.codigo,
+              creditos: disc.creditos,
+              mencao: "PLANEJADA",
+              categoriaAlvo: disc.isExtensao ? "EXTENSAO" : "OBRIGATORIA",
+            });
+            porNivel.set(nivel, lista);
+          }
+
+          const niveis = Array.from(porNivel.keys()).sort((a, b) => a - b);
+          let ano = anoInicial;
+          let periodo = periodoInicial;
+          const novosSemestres: SemestreUsuario[] = niveis.map((nivel, idx) => {
+            const id = `${ano}.${periodo}`;
+            if (periodo === 1) {
+              periodo = 2;
+            } else {
+              periodo = 1;
+              ano += 1;
+            }
+            return {
+              id,
+              ordem: idx + 1,
+              status: "PLANEJADO",
+              disciplinas: (porNivel.get(nivel) ?? []).sort((a, b) =>
+                a.codigo.localeCompare(b.codigo)
+              ),
+            };
+          });
+
+          return {
+            codigoCurso: matriz.codigoCurso,
+            codigoMatriz: matriz.codigoMatriz,
+            semestres: novosSemestres,
+          };
+        }),
+
+      atualizarConfiguracao: (patch) =>
+        set((state) => ({
+          configuracao: {
+            ...state.configuracao,
+            ...patch,
+          },
+        })),
+
+      alternarOmissaoManual: (codigo) =>
+        set((state) => {
+          const upper = codigo.toUpperCase();
+          const atual = state.configuracao.codigosOmitidosManualmente.map((c) => c.toUpperCase());
+          const existe = atual.includes(upper);
+          return {
+            configuracao: {
+              ...state.configuracao,
+              codigosOmitidosManualmente: existe
+                ? atual.filter((c) => c !== upper)
+                : [...atual, upper],
+            },
+          };
+        }),
+
+      adicionarAtividadeExtra: (entrada) =>
+        set((state) => ({
+          atividadesExtras: [
+            ...state.atividadesExtras,
+            {
+              ...entrada,
+              id: generateId("extra"),
+            },
+          ],
+        })),
+
+      removerAtividadeExtra: (id) =>
+        set((state) => ({
+          atividadesExtras: state.atividadesExtras.filter((a) => a.id !== id),
+        })),
+
+      aplicarImportacaoPdf: ({
+        codigoCurso,
+        codigoMatriz,
+        disciplinas,
+        atividadesExtras,
+        modo,
+      }) =>
+        set((state) => {
+          const selecionadas = disciplinas.filter((d) => d.selecionada);
+          const extrasSelecionadas = atividadesExtras.filter((e) => e.selecionada);
+
+          const agrupadas = new Map<string, DisciplinaNoSemestre[]>();
+          for (const d of selecionadas) {
+            const lista = agrupadas.get(d.semestreId) ?? [];
+            lista.push({
+              id: generateId("disc"),
+              codigo: d.codigo.toUpperCase().trim(),
+              nomeManual: d.nome || undefined,
+              creditos: d.creditos,
+              mencao: d.mencao,
+              horarioSigaa: d.horarioSigaa?.trim() || undefined,
+              turma: d.turma?.trim() || undefined,
+            });
+            agrupadas.set(d.semestreId, lista);
+          }
+
+          let proximosSemestres: SemestreUsuario[];
+
+          if (modo === "SUBSTITUIR") {
+            proximosSemestres = Array.from(agrupadas.entries()).map(([semId, itens]) => ({
+              id: semId,
+              ordem: 1,
+              status: inferirStatusSemestre(itens),
+              disciplinas: itens,
+            }));
+          } else {
+            const mapaAtual = new Map<string, SemestreUsuario>(
+              state.semestres.map((s) => [
+                s.id,
+                { ...s, disciplinas: s.disciplinas.map((d) => ({ ...d })) },
+              ])
+            );
+
+            for (const [semId, novas] of agrupadas.entries()) {
+              const existente = mapaAtual.get(semId);
+              if (!existente) {
+                mapaAtual.set(semId, {
+                  id: semId,
+                  ordem: 1,
+                  status: inferirStatusSemestre(novas),
+                  disciplinas: novas,
+                });
+                continue;
+              }
+
+              for (const nova of novas) {
+                const alvo = existente.disciplinas.find(
+                  (d) =>
+                    d.codigo.toUpperCase() === nova.codigo.toUpperCase() &&
+                    (d.mencao === nova.mencao || nova.mencao === "MATR")
+                );
+                if (alvo) {
+                  alvo.horarioSigaa = nova.horarioSigaa ?? alvo.horarioSigaa;
+                  alvo.turma = nova.turma ?? alvo.turma;
+                  alvo.mencao = nova.mencao;
+                  if (nova.creditos > 0) {
+                    alvo.creditos = nova.creditos;
+                  }
+                } else {
+                  existente.disciplinas.push(nova);
+                }
+              }
+              existente.status = inferirStatusSemestre(existente.disciplinas);
+            }
+
+            proximosSemestres = Array.from(mapaAtual.values());
+          }
+
+          const extrasAtuais = [...state.atividadesExtras];
+          for (const extra of extrasSelecionadas) {
+            const jaExiste = extrasAtuais.some(
+              (e) =>
+                e.semestreId === extra.semestreId &&
+                e.titulo.toLowerCase() === extra.titulo.toLowerCase()
+            );
+            if (!jaExiste) {
+              extrasAtuais.push({
+                id: generateId("extra"),
+                tipo: extra.tipo,
+                titulo: extra.titulo,
+                semestreId: extra.semestreId,
+                creditos: extra.creditos,
+                cargaHoraria: extra.cargaHoraria,
+                incideEm: extra.incideEm,
+              });
+            }
+          }
+
+          return {
+            codigoCurso: codigoCurso !== undefined ? codigoCurso : state.codigoCurso,
+            codigoMatriz:
+              codigoMatriz !== undefined
+                ? codigoMatriz
+                : codigoCurso && codigoCurso !== state.codigoCurso
+                  ? null
+                  : state.codigoMatriz,
+            semestres: ordenarSemestresCronologicamente(proximosSemestres),
+            atividadesExtras: extrasAtuais,
+          };
+        }),
+
+      aplicarTrajetoriaOtimizada: (semestresFuturos) =>
+        set((state) => {
+          const base = state.semestres.filter((s) => s.status !== "PLANEJADO");
+          const futuros = semestresFuturos.map((s) => ({
+            ...s,
+            status: "PLANEJADO" as const,
+            disciplinas: s.disciplinas.map((d) => ({
+              ...d,
+              id: generateId("disc"),
+            })),
+          }));
+          return {
+            semestres: reindexarSemestres([...base, ...futuros]),
+          };
+        }),
+
+      aplicarGradeProximoSemestre: (periodo, disciplinas) => {
+        const periodoLimpo = periodo.trim().replace("/", ".") || proximoIdSemestre(get().semestres);
+        const itens: DisciplinaNoSemestre[] = disciplinas.map((d) => ({
+          ...d,
+          codigo: d.codigo.toUpperCase().trim(),
+          id: generateId("disc"),
+        }));
+
+        set((state) => {
+          const idxExistente = state.semestres.findIndex((s) => s.id === periodoLimpo);
+          let proximos: SemestreUsuario[];
+
+          if (idxExistente >= 0) {
+            proximos = state.semestres.map((sem, idx) =>
+              idx === idxExistente
+                ? {
+                    ...sem,
+                    status: sem.status === "CONCLUIDO" ? "PLANEJADO" : sem.status,
+                    disciplinas: itens,
+                  }
+                : sem
+            );
+          } else {
+            proximos = [
+              ...state.semestres,
+              {
+                id: periodoLimpo,
+                ordem: state.semestres.length + 1,
+                status: "PLANEJADO",
+                disciplinas: itens,
+              },
+            ];
+          }
+
+          return {
+            semestres: ordenarSemestresCronologicamente(proximos),
+          };
+        });
+
+        return periodoLimpo;
+      },
+
+      exportarPlanoJson: () => {
+        const s = get();
+        const snapshot: EstadoPlanoUsuario = {
+          versaoSchema: s.versaoSchema,
+          codigoCurso: s.codigoCurso,
+          codigoMatriz: s.codigoMatriz,
+          semestres: s.semestres,
+          atividadesExtras: s.atividadesExtras,
+          configuracao: s.configuracao,
+        };
+        return JSON.stringify(snapshot, null, 2);
+      },
+
+      importarPlanoJson: (rawJson) => {
+        try {
+          const parsed = JSON.parse(rawJson) as Partial<EstadoPlanoUsuario>;
+          if (!parsed || typeof parsed !== "object") {
+            return { ok: false, erro: "O arquivo JSON não contém um objeto de plano válido." };
+          }
+          if (!Array.isArray(parsed.semestres)) {
+            return { ok: false, erro: "Campo obrigatório 'semestres' ausente ou inválido." };
+          }
+          if (!parsed.configuracao || typeof parsed.configuracao !== "object") {
+            return { ok: false, erro: "Campo obrigatório 'configuracao' ausente ou inválido." };
+          }
+
+          set({
+            versaoSchema: typeof parsed.versaoSchema === "number" ? parsed.versaoSchema : 1,
+            codigoCurso: parsed.codigoCurso ?? null,
+            codigoMatriz: parsed.codigoMatriz ?? null,
+            semestres: reindexarSemestres(parsed.semestres),
+            atividadesExtras: Array.isArray(parsed.atividadesExtras) ? parsed.atividadesExtras : [],
+            configuracao: {
+              ...DEFAULT_CONFIGURACAO,
+              ...parsed.configuracao,
+            },
+          });
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            erro: err instanceof Error ? err.message : "Erro ao interpretar o arquivo JSON.",
+          };
+        }
+      },
+
+      limparTodosOsDados: () =>
+        set({
+          ...INITIAL_DATA,
+          configuracao: { ...DEFAULT_CONFIGURACAO },
+        }),
+    }),
+    {
+      name: PLAN_STORAGE_KEY,
+      storage: createJSONStorage(createSafeStorage),
+      partialize: (state) => ({
+        versaoSchema: state.versaoSchema,
+        codigoCurso: state.codigoCurso,
+        codigoMatriz: state.codigoMatriz,
+        semestres: state.semestres,
+        atividadesExtras: state.atividadesExtras,
+        configuracao: state.configuracao,
+      }),
+    }
+  )
+);
